@@ -17,7 +17,7 @@
 ## Table of Contents
 
 - [Three separate AI products](#three-separate-ai-products)
-- [Alignment (contract v1.3)](#alignment-contract-v13)
+- [Alignment (contract v1.4)](#alignment-contract-v14)
 - [Overview](#overview)
 - [Upgrading to 18.0.2.1.0](#upgrading-to-180210)
 - [Upgrading to 18.0.2.0.0](#upgrading-to-180200)
@@ -56,9 +56,9 @@ Since 2026-11-24 discuss AI, project AI and Live Chat AI are three separate prod
 
 Live Chat AI is upgraded in place (18.0.2.0.0). The bridge `woow_ai_contact_livechat`, which once moved Live Chat channels onto the Discuss AI core, was removed from Discuss AI in 18.0.2.1.0 and was installed on no site; this module refuses to upgrade while it is installed.
 
-## Alignment (contract v1.3)
+## Alignment (contract v1.4)
 
-The three products are configured and run the same way through one written contract, [docs/CONTRACT.md](docs/CONTRACT.md): connection and assistant fields, roles and menus, how a turn runs, the n8n and LiteLLM wire formats, what people see, logs and usage, `neutralize.sql`, the zh_TW glossary and the upgrade rules. **This release (18.0.2.1.0) implements contract v1.3.** Live Chat is the text-only product: whole (not streamed) LiteLLM replies, no identity block in the system message, no speaker labels (the text as the person typed it), conversation events in the n8n `events`, clickable links only to the site's own hosts (contract 3.1). Since v1.3 every request carries the current time, a speaker label a model copies to the start of its answer is removed, and a file the model cannot read no longer makes the conversation fail (see [Upgrading to 18.0.2.1.0](#upgrading-to-180210)).
+The three products are configured and run the same way through one written contract, [docs/CONTRACT.md](docs/CONTRACT.md): connection and assistant fields, roles and menus, how a turn runs, the n8n and LiteLLM wire formats, what people see, logs and usage, `neutralize.sql`, the zh_TW glossary and the upgrade rules. **This release (18.0.2.2.0) implements contract v1.4.** Live Chat is the text-only product: whole (not streamed) LiteLLM replies, no identity block in the system message, no speaker labels (the text as the person typed it), conversation events in the n8n `events`, clickable links only to the site's own hosts (contract 3.1). Since v1.3 every request carries the current time, a speaker label a model copies to the start of its answer is removed, and a file the model cannot read no longer makes the conversation fail (see [Upgrading to 18.0.2.1.0](#upgrading-to-180210)). Since v1.4 a template line such as `[Response]` that a model writes on the last line of its answer is removed too (see [Upgrading to 18.0.2.2.0](#upgrading-to-180220)).
 
 The contract package is copied byte for byte into `im_livechat_ai/tests/contract/` (fixtures, the shared checks, `SHA256SUMS` and `READY`; check with `cd im_livechat_ai/tests/contract && sha256sum -c SHA256SUMS`, which CI also runs). `tests/test_contract.py` runs the fifteen contract checks against this module's own code (test tag `woow_ai_contract`). Never edit the package here: a contract change is a new contract version.
 
@@ -81,6 +81,10 @@ Odoo only **records, forwards and manages** the conversation: the persona, tools
 **Limits live in the LiteLLM key.** Give each Live Chat connection its own LiteLLM virtual key with requests and tokens per minute, parallel requests and a budget. Odoo has no usage limit, only technical queue caps: one reply at a time per conversation, at most 30 unfinished replies per Live Chat channel (system parameter `im_livechat_ai.max_active_jobs`) and 60 for the whole database (`im_livechat_ai.max_active_jobs_total`; 0 turns either cap off), a 1.5 s debounce, at most 3 runs per reply job, and reply jobs older than 30 minutes are given up. Separately, each Odoo process lets only so many reply threads hold a database connection at the same time: half of what its connection pool (`db_maxconn`) leaves after the cron threads, so the other half stays free for web requests. A reply thread waits for such a slot holding no connection; one that waits too long leaves its job pending and the recovery cron runs it. A visitor message a cap refuses gets the same notice as a blocked channel, and the operators one alert, at most one per channel in 10 minutes. **AI Usage** counts replies and tokens per month, as a reference for invoicing by hand. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md#limits-and-queue-caps).
 
 ---
+
+## Upgrading to 18.0.2.2.0
+
+Contract v1.4, from one answer on the staging test bench (2026-11-28) that ended with a line `[Response]`. No schema change, no data migration and no translation reload: `-u im_livechat_ai` only loads the new code. When the last line of an answer that is not blank holds only a chat-template word in brackets (`[Response]`, `[/INST]`, `[END]` ...; 15 words, any ASCII case), that line is removed before posting, in every reply text and also next to a `[[handoff]]` marker.
 
 ## Upgrading to 18.0.2.1.0
 
@@ -631,7 +635,7 @@ Then click **Test Connection** (HTTP 200), create the AI assistant on this conne
 
 ## Protocol
 
-The request and answer formats are in [docs/PROTOCOL.md](docs/PROTOCOL.md): the LiteLLM body and metadata, the n8n body and its signature, the accepted answers and the handoff, Test Connection, visitor files and signed download URLs, reply rendering, call logs and usage, and what happens when the AI cannot answer. They follow [contract v1.3](docs/CONTRACT.md): an n8n workflow written for Discuss AI reads the same keys (`assistant`, `user`, `channel`, `surface`, `message`, `history`, `events`, `now`), and Live Chat also sends `contact` (the Live Chat channel) for the workflows written for 18.0.1.x.
+The request and answer formats are in [docs/PROTOCOL.md](docs/PROTOCOL.md): the LiteLLM body and metadata, the n8n body and its signature, the accepted answers and the handoff, Test Connection, visitor files and signed download URLs, reply rendering, call logs and usage, and what happens when the AI cannot answer. They follow [contract v1.4](docs/CONTRACT.md): an n8n workflow written for Discuss AI reads the same keys (`assistant`, `user`, `channel`, `surface`, `message`, `history`, `events`, `now`), and Live Chat also sends `contact` (the Live Chat channel) for the workflows written for 18.0.1.x.
 
 ---
 
@@ -640,7 +644,7 @@ The request and answer formats are in [docs/PROTOCOL.md](docs/PROTOCOL.md): the 
 ```
 im_livechat_ai/
 ├── __init__.py                          # uninstall hook (drops the 18.0.1.x key column)
-├── __manifest__.py                      # v18.0.2.1.0
+├── __manifest__.py                      # v18.0.2.2.0
 ├── models/
 │   ├── ai_connection.py                 # im_livechat.ai.connection 「AI 連線」: backend, URL,
 │   │                                    #   write-only key (SQL-only column), model, timeout,
@@ -679,7 +683,7 @@ im_livechat_ai/
 │   ├── 18.0.1.1.0/ 18.0.1.2.0/ 18.0.1.2.1/  # the 18.0.1.x upgrades (unchanged)
 │   └── 18.0.2.0.0/                      # guards, kept columns, connections and assistants
 ├── tests/                               # 610 tests, the contract checks included
-│   └── contract/                        # contract v1.3 package (byte for byte, never edited)
+│   └── contract/                        # contract v1.4 package (byte for byte, never edited)
 └── i18n/
     ├── im_livechat_ai.pot               # English source strings
     └── zh_TW.po                         # Traditional Chinese (contract glossary)
@@ -734,10 +738,11 @@ The module has **610 automated tests** (Odoo 18.0-20250807, the production core;
 
 | Test File | Tests | Coverage |
 |---|---|---|
-| `test_contract.py` | 15 | Contract v1.3 (tag `woow_ai_contract`): answers (labels in answers included), requests (the current time included), vectors, rendering, glossary, neutralize, sums, secrets, 「可給客戶使用」, retries and deadline, the blocked gate at the trigger and when the job runs, no identity block, connections, job rows from explicit values only (also against `ir.default`), the file fallback |
+| `test_contract.py` | 15 | Contract v1.4 (tag `woow_ai_contract`): answers (labels in answers included), requests (the current time included), vectors, rendering, glossary, neutralize, sums, secrets, 「可給客戶使用」, retries and deadline, the blocked gate at the trigger and when the job runs, no identity block, connections, job rows from explicit values only (also against `ir.default`), the file fallback |
 | `test_current_time.py` | 9 | The current time (18.0.2.1.0): the company's working schedule first (needs the Resource module), then its contact's time zone, the visitor's (guest, user), UTC, unknown names skipped; the LiteLLM line at the end of the system message, the n8n `now`, one reading of the clock per request |
 | `test_answer_labels.py` | 13 | Labels in answers (18.0.2.1.0): the rule (kinds, white space as `str.isspace()` plus U+200B and U+FEFF, not a label, a Markdown link), after `<think>` and special tokens (nested ones, ten deep, and those a removed block forms; cleaning until nothing changes), the bench's operator label after a pause, a label with a `[[handoff]]` marker before or after it, labels only, n8n replies and handoff |
 | `test_file_fallback.py` | 31 | The file fallback (18.0.2.1.0): each refusing status, the statuses that do not start it, no file no fallback, documents in file mode, the second step, the newest file kept, retries first and not counted, the retries of each request, the deadline (less than a second left, checked again right before sending, the second step), the timeouts of a fallback request capped by the time left, the request built again with its own time, the gate before a fallback request and a retry, a request that cannot be built, n8n unchanged, call logs; the memory only after an answered request (every step refused, a fallback failing otherwise), across turns, as the union of the jobs, after a death during the fallback or before the post, kept by the cleanup, cleared by **Forget Files Sent as Links** (system administrators, the whole conversation), no slot taken, never filled from `ir.default` |
+| `test_template_lines.py` | 11 | Template lines at the end of answers (18.0.2.2.0): the rule (the fifteen words in any ASCII case, white space as `str.isspace()` plus U+200B and U+FEFF, what stays), `clean_answer` with labels and `<think>`, linear time, a LiteLLM answer, n8n replies, template lines only (`invalid_response`), a template line before or after a `[[handoff]]` marker |
 | `test_connection.py` | 17 | AI connections: write-only key, key dropped on another host or type, the 18.0.1.x copy cleared, 「可給客戶使用」, readiness, timeouts, Test Connection |
 | `test_assistant.py` | 18 | AI assistants: bot partner, copy, names, 「可用在 Live Chat」, the channel's pick, the in-use guard, who reads them (administrators, Live Chat managers) |
 | `test_runtime_reads.py` | 40 | What the runtime reads: n8n body (`assistant`, `surface`, `contact`), call logs, usage, internal notes, alerts per kind of failure and their claim, the blocked gate at the trigger and when the job runs, the caps and refused messages, the cannot-answer alerts (10-minute window, blocked and full apart, not counted when nobody was told, no conflict with foreign-key locks), the database cap, the job slots of a process, concurrency re-raise, retries and deadline, code frames of unexpected errors, the author of an answer |
@@ -848,6 +853,14 @@ Per AI connection: a LiteLLM server (`/v1/chat/completions`) or an n8n instance 
 ---
 
 ## Changelog
+
+### v18.0.2.2.0
+
+Contract v1.4 (see [Upgrading to 18.0.2.2.0](#upgrading-to-180220)):
+
+- **Template lines at the end of answers** (contract 3.14): when the last line that is not blank holds only `[<word>]` or `[/<word>]` with `<word>` one of `answer`, `assistant`, `context`, `end`, `eos`, `human`, `input`, `inst`, `instruction`, `output`, `question`, `reply`, `response`, `system`, `user` (any ASCII case, white space around it ignored), it is removed with the white space before it, again and again, in LiteLLM answers and n8n `reply`, `replies` and `output`. It runs before and after the labels at the start (`[客戶] [Response]` is empty) and again after a `[[handoff]]` marker is removed. Anything else stays (`[Response]` mid-text or after other text on its line, `[回應]`, `[ Response ]`, full-width brackets, `[[handoff]]`). Implemented in `models/discuss_channel.py` (`TEMPLATE_WORDS`, `strip_template_lines`, linear time) and called by `clean_answer`.
+- **Contract v1.4 package** (byte for byte); `test_template_lines.py`.
+- No field, no migration, no new translated string.
 
 ### v18.0.2.1.0
 

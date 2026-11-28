@@ -58,6 +58,53 @@ def strip_speaker_labels(text):
             break
         position = match.end()
     return text[position:] if position else text
+# The words of a chat template a model may write on the last line of its answer, as [<word>] or [/<word>]
+# (contract v1.4, 3.14, "Template lines at the end of answers"). Compared in ASCII letters only.
+TEMPLATE_WORDS = frozenset((
+    'answer', 'assistant', 'context', 'end', 'eos', 'human', 'input', 'inst', 'instruction', 'output',
+    'question', 'reply', 'response', 'system', 'user'))
+_ASCII_LETTERS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ')
+# White space as for the labels: what str.isspace() counts, plus U+200B and U+FEFF.
+_ZERO_WIDTH = '\u200b\ufeff'
+
+
+def _is_template_line(line):
+    """True when ``line`` holds, apart from white space, only ``[<word>]`` or ``[/<word>]`` with <word> one of
+    TEMPLATE_WORDS in any ASCII case (contract v1.4, 3.14)."""
+    start, end = 0, len(line)
+    while start < end and (line[start].isspace() or line[start] in _ZERO_WIDTH):
+        start += 1
+    while end > start and (line[end - 1].isspace() or line[end - 1] in _ZERO_WIDTH):
+        end -= 1
+    core = line[start:end]
+    if len(core) < 3 or core[0] != '[' or core[-1] != ']':
+        return False
+    word = core[1:-1]
+    if word.startswith('/'):
+        word = word[1:]
+    return bool(word) and all(char in _ASCII_LETTERS for char in word) and word.lower() in TEMPLATE_WORDS
+
+
+def strip_template_lines(text):
+    """The answer without the template lines at its end (contract v1.4, 3.14): while the last line that is not
+    blank is a template line (``[Response]``, ``[/INST]`` ...), that line is removed with the white space before
+    it. Nothing else changes (a text without such a line comes back as it is). Linear in the length of the text:
+    each step looks at one line, the last."""
+    if not text:
+        return text or ''
+    end = len(text)  # the text kept so far is text[:end]
+    while True:
+        last = end
+        while last and (text[last - 1].isspace() or text[last - 1] in _ZERO_WIDTH):
+            last -= 1
+        if not last:
+            return '' if end < len(text) else text
+        start = text.rfind('\n', 0, last) + 1  # the start of the last line that is not blank
+        if not _is_template_line(text[start:last]):
+            return text if end == len(text) else text[:last]
+        end = start
+
+
 # Added to the system prompt when the history contains operator messages
 # (operator messages are user turns, aligned with Discuss AI).
 OPERATOR_SYSTEM_NOTE = (

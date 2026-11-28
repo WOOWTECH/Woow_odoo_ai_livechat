@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Contract v1.3 checks, shared by Discuss AI, Project AI and Live Chat AI (docs/CONTRACT.md).
+"""Contract v1.4 checks, shared by Discuss AI, Project AI and Live Chat AI (docs/CONTRACT.md).
 
 This file, ``__init__.py``, the four JSON fixtures, ``SHA256SUMS`` and ``READY`` are copied byte for byte into
 ``<module>/tests/contract/``; never edit them in a product repo (a change is a new contract version).
@@ -105,7 +105,7 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import new_test_user
 from odoo.tools.misc import file_open
 
-CONTRACT_VERSION = 'v1.3'
+CONTRACT_VERSION = 'v1.4'
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = ('answers', 'requests', 'render', 'glossary')
 CHECKS = ('01_answers', '02_requests', '03_vectors', '04_render', '05_glossary', '06_neutralize', '07_sums',

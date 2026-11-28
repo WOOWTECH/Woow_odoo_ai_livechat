@@ -1,7 +1,7 @@
 # Backend protocol (Live Chat AI)
 
-What `im_livechat_ai` 18.0.2.1.0 sends to an AI backend and what it accepts back. It implements
-[contract v1.3](CONTRACT.md) (sections 3.3 to 3.9 and 3.14), the same wire format as Discuss AI and Project AI, with
+What `im_livechat_ai` 18.0.2.2.0 sends to an AI backend and what it accepts back. It implements
+[contract v1.4](CONTRACT.md) (sections 3.3 to 3.9 and 3.14), the same wire format as Discuss AI and Project AI, with
 the Live Chat values of section 3.1: session id prefix `woow-ai`, `surface.type` `livechat`, whole (not
 streamed) LiteLLM replies, text-only replies, clickable links only to the site's own hosts, and no
 identity block in the system message.
@@ -121,7 +121,8 @@ The body is compact UTF-8 JSON:
 - **Answer**: `choices[0].message.content`, a string or its `text` and `output_text` parts (joined with a
   line break). `<think>` blocks and special tokens such as `<|im_end|>` are removed until nothing changes (a
   removed block can join the halves of a token; nested tokens such as `<|<|x|>x|>` go too), then every speaker
-  label at the start (see [Labels in answers](#labels-in-answers)). An empty answer is `invalid_response`.
+  label at the start and every template line at the end (see [Labels in answers](#labels-in-answers)). An empty answer
+  is `invalid_response`.
 - **Usage**: `usage.prompt_tokens`, `completion_tokens` and `total_tokens` (the `input_tokens` and
   `output_tokens` aliases are accepted; the total is their sum when it is missing).
 
@@ -279,7 +280,7 @@ HTTP 200 with JSON, within the connection's timeout:
   operators and stored on the job. A Chat Trigger workflow, which can only answer `output`, ends it with a
   line `[[handoff]]` instead.
 - `<think>` blocks and special tokens are removed until nothing changes, then every speaker label at the start of
-  a reply text (see [Labels in answers](#labels-in-answers)). Replies are text only: reply attachments are
+  a reply text and every template line at its end (see [Labels in answers](#labels-in-answers)). Replies are text only: reply attachments are
   ignored.
 - Anything else is `invalid_response`: a non-JSON body, another shape, `replies` that is not a non-empty
   list, a reply that is not text, an empty reply without `handoff` or `skip`. A non-200 answer is an
@@ -331,6 +332,14 @@ operator pause). Contract 3.14:
   `[真人客服](https://…)`), stays.
 - A reply that held only labels is empty: `invalid_response` for LiteLLM, and for n8n a reply with no text (with
   `"handoff": true` the channel's handoff message is posted, as for an empty handoff answer).
+- **Template lines at the end** (contract v1.4, 3.14; the staging bench: an answer ended with a line `[Response]`):
+  while the last line that is not blank holds only `[<word>]` or `[/<word>]`, that line is removed with the white
+  space before it. `<word>` is one of `answer`, `assistant`, `context`, `end`, `eos`, `human`, `input`, `inst`,
+  `instruction`, `output`, `question`, `reply`, `response`, `system`, `user`, in any ASCII case (nothing else: no
+  other letters, no full-width brackets, no spaces inside the brackets, nothing else on the line). A template line
+  anywhere but at the end, or after other text on the same line, stays. It runs before and after the labels at the
+  start, and again after a `[[handoff]]` marker is removed, so a template line before or after the marker goes. A
+  reply that held only template lines or labels is empty (as above).
 
 ## Test Connection (system administrators)
 

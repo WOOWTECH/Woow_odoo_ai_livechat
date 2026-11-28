@@ -1,5 +1,5 @@
 {
- "contract": "v1.3",
+ "contract": "v1.4",
  "about": "Backend answers (CONTRACT.md 3.6 and 3.7). Each case is one HTTP answer to one backend call; the harness serves it from a mocked requests.post and compares the normalized result of the product's own backend call with 'expect' (or 'expect_text_only' for products that post text only, where given).",
  "normalized": {
   "success": {
@@ -611,6 +611,116 @@
    "expect": {
     "error": "invalid_response"
    }
+  },
+  {
+   "id": "template_line_end_removed",
+   "about": "3.14 template lines: a last line that is only a template word is removed, with the white space before it",
+   "body": {
+    "reply": "好的，今天不營業。  \n\n[Response]"
+   },
+   "expect": {
+    "attachments": 0,
+    "skip": false,
+    "handoff": false,
+    "reason": null,
+    "texts": [
+     "好的，今天不營業。"
+    ]
+   }
+  },
+  {
+   "id": "template_lines_repeated",
+   "about": "every template line at the end, while there is one, in every reply: any ASCII case, a slash before the word, white space around the line (CRLF, U+3000, U+200B)",
+   "body": {
+    "replies": [
+     "收到。\n[/INST]\r\n [user] ",
+     "好的\n\n[END]　\n​[Answer]"
+    ]
+   },
+   "expect": {
+    "attachments": 0,
+    "skip": false,
+    "handoff": false,
+    "reason": null,
+    "texts": [
+     "收到。",
+     "好的"
+    ]
+   }
+  },
+  {
+   "id": "template_word_kept",
+   "about": "nothing else is removed: a template word inside a line, a template line at the start or in the middle, other words, white space inside the brackets",
+   "body": {
+    "replies": [
+     "請按 [Reply] 回覆",
+     "[Response]\n您好",
+     "第一行\n[Response]\n第三行",
+     "好的\n[回應]",
+     "好的\n[Responses]",
+     "好的\n[ Response ]",
+     "好的\n[AI]"
+    ]
+   },
+   "expect": {
+    "attachments": 0,
+    "skip": false,
+    "handoff": false,
+    "reason": null,
+    "texts": [
+     "請按 [Reply] 回覆",
+     "[Response]\n您好",
+     "第一行\n[Response]\n第三行",
+     "好的\n[回應]",
+     "好的\n[Responses]",
+     "好的\n[ Response ]",
+     "好的\n[AI]"
+    ]
+   }
+  },
+  {
+   "id": "template_lookalike_kept",
+   "about": "the word is compared in ASCII only: a dotless i, a Cyrillic e, full-width brackets or a colon make no template line",
+   "body": {
+    "replies": [
+     "好的\n[ınput]",
+     "好的\n[Rеsponse]",
+     "好的\n［Response］",
+     "好的\n[Response:]"
+    ]
+   },
+   "expect": {
+    "attachments": 0,
+    "skip": false,
+    "handoff": false,
+    "reason": null,
+    "texts": [
+     "好的\n[ınput]",
+     "好的\n[Rеsponse]",
+     "好的\n［Response］",
+     "好的\n[Response:]"
+    ]
+   }
+  },
+  {
+   "id": "template_after_label_empty",
+   "about": "removed again after the labels at the start: a label followed by nothing but a template word leaves an empty answer",
+   "body": {
+    "reply": "[客戶 陳先生] [Response]"
+   },
+   "expect": {
+    "error": "invalid_response"
+   }
+  },
+  {
+   "id": "template_only_empty",
+   "about": "an answer that held only template lines is empty",
+   "body": {
+    "reply": "[Response]\n[END]"
+   },
+   "expect": {
+    "error": "invalid_response"
+   }
   }
  ],
  "openai": [
@@ -1011,6 +1121,98 @@
    "expect": {
     "error": "invalid_response"
    }
+  },
+  {
+   "id": "template_line_removed",
+   "about": "3.14 template lines (a real answer of 2026-11-28)",
+   "body": {
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "content": "QA-LAMP-01（測試燈具）的單價為 **900 測試幣**。  \n根據服務時間，只在 **週一至週五 09:00–18:00** 開放，今日是 **星期六**，所以今天不營業。  \n\n[Response]"
+      },
+      "finish_reason": "stop"
+     }
+    ]
+   },
+   "expect": {
+    "attachments": 0,
+    "skip": false,
+    "handoff": false,
+    "reason": null,
+    "texts": [
+     "QA-LAMP-01（測試燈具）的單價為 **900 測試幣**。  \n根據服務時間，只在 **週一至週五 09:00–18:00** 開放，今日是 **星期六**，所以今天不營業。"
+    ]
+   }
+  },
+  {
+   "id": "template_after_think_and_label",
+   "about": "<think> first, then the label at the start and the template line at the end",
+   "body": {
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "content": "<think>推理</think>\n[真人客服 小美] 好的\n[Answer]\n"
+      },
+      "finish_reason": "stop"
+     }
+    ]
+   },
+   "expect": {
+    "attachments": 0,
+    "skip": false,
+    "handoff": false,
+    "reason": null,
+    "texts": [
+     "好的"
+    ]
+   }
+  },
+  {
+   "id": "template_in_middle_kept",
+   "body": {
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "content": "第一段\n[Response]\n第二段"
+      },
+      "finish_reason": "stop"
+     }
+    ]
+   },
+   "expect": {
+    "attachments": 0,
+    "skip": false,
+    "handoff": false,
+    "reason": null,
+    "texts": [
+     "第一段\n[Response]\n第二段"
+    ]
+   }
+  },
+  {
+   "id": "template_only_empty",
+   "body": {
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "content": "\n[Response]\n"
+      },
+      "finish_reason": "stop"
+     }
+    ]
+   },
+   "expect": {
+    "error": "invalid_response"
+   }
   }
  ],
  "sse": [
@@ -1181,6 +1383,25 @@
     "reason": null,
     "texts": [
      "您好"
+    ]
+   }
+  },
+  {
+   "id": "template_line_split_across_deltas",
+   "about": "the template line is removed from the whole streamed answer, not per delta",
+   "chunks": [
+    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"好的。\\n\\n[Res\"}}]}\n\n",
+    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ponse]\"}}]}\n\n",
+    "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+    "data: [DONE]\n\n"
+   ],
+   "expect": {
+    "attachments": 0,
+    "skip": false,
+    "handoff": false,
+    "reason": null,
+    "texts": [
+     "好的。"
     ]
    }
   }

@@ -23,8 +23,9 @@
 <p align="center">
   <a href="README.md">English</a> &bull;
   <a href="#三個獨立的-ai-產品">三個獨立的 AI 產品</a> &bull;
-  <a href="#對齊合約-v13">對齊（合約 v1.3）</a> &bull;
+  <a href="#對齊合約-v14">對齊（合約 v1.4）</a> &bull;
   <a href="#概述">概述</a> &bull;
+  <a href="#升級到-180220">升級到 18.0.2.2.0</a> &bull;
   <a href="#升級到-180210">升級到 18.0.2.1.0</a> &bull;
   <a href="#升級到-180200">升級到 18.0.2.0.0</a> &bull;
   <a href="#升級到-180121">升級到 18.0.1.2.1</a> &bull;
@@ -62,9 +63,9 @@
 
 Live Chat AI 原地升級（18.0.2.0.0）。曾經把線上客服頻道搬到 Discuss AI 核心的橋接模組 `woow_ai_contact_livechat` 已在 Discuss AI 18.0.2.1.0 移除，沒有任何站台安裝過；裝著它時本模組會拒絕升級。
 
-## 對齊（合約 v1.3）
+## 對齊（合約 v1.4）
 
-三個產品靠同一份書面合約 [docs/CONTRACT.md](docs/CONTRACT.md) 維持一致的設定方式與運作方式：連線與助理的欄位、角色與選單、一則訊息怎麼處理、n8n 與 LiteLLM 的請求格式、使用者看到什麼、紀錄與用量、`neutralize.sql`、繁中用詞、升級規則。**這一版（18.0.2.1.0）實作合約 v1.3。** Live Chat 是只回文字的產品：LiteLLM 回覆不串流、系統訊息沒有身分區塊、不加發言者標籤（照使用者打的原文送出）、n8n 的 `events` 會帶對話事件、只有本站網址會變成可點的連結（合約 3.1）。v1.3 起每個請求都帶目前時間、模型抄到回答開頭的發言者標籤會被拿掉、模型讀不了的檔案不會再讓整段對話失敗（見[升級到 18.0.2.1.0](#升級到-180210)）。
+三個產品靠同一份書面合約 [docs/CONTRACT.md](docs/CONTRACT.md) 維持一致的設定方式與運作方式：連線與助理的欄位、角色與選單、一則訊息怎麼處理、n8n 與 LiteLLM 的請求格式、使用者看到什麼、紀錄與用量、`neutralize.sql`、繁中用詞、升級規則。**這一版（18.0.2.2.0）實作合約 v1.4。** Live Chat 是只回文字的產品：LiteLLM 回覆不串流、系統訊息沒有身分區塊、不加發言者標籤（照使用者打的原文送出）、n8n 的 `events` 會帶對話事件、只有本站網址會變成可點的連結（合約 3.1）。v1.3 起每個請求都帶目前時間、模型抄到回答開頭的發言者標籤會被拿掉、模型讀不了的檔案不會再讓整段對話失敗（見[升級到 18.0.2.1.0](#升級到-180210)）。v1.4 起，模型寫在回答最後一行的範本行（例如 `[Response]`）也會被拿掉（見[升級到 18.0.2.2.0](#升級到-180220)）。
 
 合約套件一字不差地放在 `im_livechat_ai/tests/contract/`（測試資料、共用檢查、`SHA256SUMS` 與 `READY`；用 `cd im_livechat_ai/tests/contract && sha256sum -c SHA256SUMS` 核對，CI 也會跑）。`tests/test_contract.py` 用本模組自己的程式跑合約的 15 項檢查（測試標籤 `woow_ai_contract`）。不要在這裡改合約套件：合約要改就出新的合約版本。
 
@@ -87,6 +88,10 @@ Odoo 只負責**記錄、轉送、管理**對話；角色設定、工具（查�
 **限制設在 LiteLLM 金鑰上。** 每個線上客服用的連線各給一把 LiteLLM 虛擬金鑰，在那裡設每分鐘請求數與 Token 數、同時請求數與預算。Odoo 沒有用量限制，只有技術性的佇列上限：每段對話一次一則回覆、每個線上客服頻道最多 30 則未完成的回覆（系統參數 `im_livechat_ai.max_active_jobs`）、整個資料庫最多 60 則（`im_livechat_ai.max_active_jobs_total`；設 0 表示不限制）、1.5 秒合併連發訊息、每個回覆工作最多處理 3 次、超過 30 分鐘的回覆工作放棄。另外，每個 Odoo 程序同時佔用資料庫連線的回覆執行緒有上限：連線池（`db_maxconn`）扣掉 cron 執行緒後的一半，另一半留給網頁請求。回覆執行緒等候名額時不佔連線；等太久的會讓工作保持等待中，由補救排程接手執行。被上限擋下的訪客訊息會收到和未就緒頻道相同的通知，客服收到一次提醒，每個頻道 10 分鐘內最多一次。**AI 用量**每月統計回覆數與 Token 數，作為人工開立發票的參考。詳見 [docs/PROTOCOL.md](docs/PROTOCOL.md#limits-and-queue-caps)。
 
 ---
+
+## 升級到 18.0.2.2.0
+
+合約 v1.4，來自 2026-11-28 測試站一則回答以 `[Response]` 一行結尾。沒有結構變更、沒有資料遷移、不重新載入翻譯：`-u im_livechat_ai` 只載入新程式。回答最後一個不是空白的行，若只有括號包起來的聊天範本字（`[Response]`、`[/INST]`、`[END]` 等，共 15 個字，ASCII 大小寫皆可），貼出前會移除該行；每一種回覆文字都適用，`[[handoff]]` 標記前後的也一樣。
 
 ## 升級到 18.0.2.1.0
 
@@ -645,7 +650,7 @@ Woow_odoo_ai_livechat/
 
 ## 協定
 
-請求與回應的格式在 [docs/PROTOCOL.md](docs/PROTOCOL.md)：LiteLLM 的請求內容與 metadata、n8n 的請求內容與簽章、接受的回答與轉真人、測試連線、訪客檔案與簽章下載網址、回覆顯示、呼叫紀錄與用量，以及 AI 無法回覆時會怎樣。格式依[合約 v1.3](docs/CONTRACT.md)：為 Discuss AI 寫的 n8n 工作流程讀同樣的鍵（`assistant`、`user`、`channel`、`surface`、`message`、`history`、`events`、`now`）；Live Chat 另外送 `contact`（線上客服頻道），給為 18.0.1.x 寫的工作流程使用。
+請求與回應的格式在 [docs/PROTOCOL.md](docs/PROTOCOL.md)：LiteLLM 的請求內容與 metadata、n8n 的請求內容與簽章、接受的回答與轉真人、測試連線、訪客檔案與簽章下載網址、回覆顯示、呼叫紀錄與用量，以及 AI 無法回覆時會怎樣。格式依[合約 v1.4](docs/CONTRACT.md)：為 Discuss AI 寫的 n8n 工作流程讀同樣的鍵（`assistant`、`user`、`channel`、`surface`、`message`、`history`、`events`、`now`）；Live Chat 另外送 `contact`（線上客服頻道），給為 18.0.1.x 寫的工作流程使用。
 
 ---
 
@@ -654,7 +659,7 @@ Woow_odoo_ai_livechat/
 ```
 im_livechat_ai/
 ├── __init__.py                          # 解除安裝時刪除 18.0.1.x 的金鑰欄位
-├── __manifest__.py                      # v18.0.2.1.0
+├── __manifest__.py                      # v18.0.2.2.0
 ├── models/
 │   ├── ai_connection.py                 # im_livechat.ai.connection「AI 連線」：後端、網址、
 │   │                                    #   只能寫入的金鑰（只在 SQL 欄位）、模型、逾時、
@@ -689,7 +694,7 @@ im_livechat_ai/
 │   ├── 18.0.1.1.0/ 18.0.1.2.0/ 18.0.1.2.1/  # 18.0.1.x 的升級（不變）
 │   └── 18.0.2.0.0/                      # 檢查、保留欄位、建立連線與助理
 ├── tests/                               # 610 個測試，含合約檢查
-│   └── contract/                        # 合約 v1.3 套件（一字不差，不在這裡改）
+│   └── contract/                        # 合約 v1.4 套件（一字不差，不在這裡改）
 └── i18n/
     ├── im_livechat_ai.pot               # 英文原文
     └── zh_TW.po                         # 繁體中文（合約用詞）
@@ -744,10 +749,11 @@ AI 回覆由 `tools/markdown.py` 轉成 HTML（Odoo 18 沒有內建 markdown 套
 
 | 測試檔 | 數量 | 涵蓋範圍 |
 |---|---|---|
-| `test_contract.py` | 15 | 合約 v1.3（標籤 `woow_ai_contract`）：回答（含回答裡的標籤）、請求（含目前時間）、向量、顯示、用詞、中和、檢查碼、機密、「可給客戶使用」、重試與時限、觸發時與執行時的未就緒處理、沒有身分區塊、連線、工作只用明確的值建立（也防 `ir.default`）、檔案備援 |
+| `test_contract.py` | 15 | 合約 v1.4（標籤 `woow_ai_contract`）：回答（含回答裡的標籤）、請求（含目前時間）、向量、顯示、用詞、中和、檢查碼、機密、「可給客戶使用」、重試與時限、觸發時與執行時的未就緒處理、沒有身分區塊、連線、工作只用明確的值建立（也防 `ir.default`）、檔案備援 |
 | `test_current_time.py` | 9 | 目前時間（18.0.2.1.0）：先用公司工作時間表的時區（需要 Resource 模組），再用公司聯絡人的，再用訪客的（訪客身分、使用者），再用 UTC，不認得的名稱略過；LiteLLM 系統訊息最後一行、n8n 的 `now`、每個請求只讀一次時鐘 |
 | `test_answer_labels.py` | 13 | 回答裡的標籤（18.0.2.1.0）：規則（種類、`str.isspace()` 的空白加 U+200B 與 U+FEFF、不是標籤的情況、Markdown 連結）、`<think>` 與特殊符號之後（巢狀的、十層、推理區塊接起來的；清到不再改變）、實測台上客服暫停後的標籤、標籤與 `[[handoff]]` 標記前後出現、只有標籤、n8n 的回覆與轉真人 |
 | `test_file_fallback.py` | 31 | 檔案備援（18.0.2.1.0）：每個觸發狀態碼、不觸發的狀態碼、沒檔案就不備援、檔案模式的文件、第二步、保留最新訊息的檔案、先重試且不計入重試次數、每個請求各自的重試、時限（剩不到一秒、送出前一刻再檢查、第二步）、備援請求的逾時不超過剩下的時間、重新組請求與它自己的時間、備援請求與重試前的執行時檢查、組不出請求、n8n 不變、呼叫紀錄；只在請求得到回答後才記住（每一步都被拒絕、備援另以其他方式失敗）、跨輪、多個工作的聯集、備援途中或貼文前掛掉、不被清理刪掉、「清除只給下載連結的檔案」清除整段對話（只有系統管理員）、不佔名額、`ir.default` 填不進去 |
+| `test_template_lines.py` | 11 | 回答結尾的範本行（18.0.2.2.0）：規則（十五個字、ASCII 任意大小寫、`str.isspace()` 的空白加 U+200B 與 U+FEFF、不會被移除的情況）、標籤與 `<think>` 之後的 `clean_answer`、線性時間、LiteLLM 回答、n8n 回覆、只有範本行（`invalid_response`）、`[[handoff]]` 標記前後的範本行 |
 | `test_connection.py` | 17 | AI 連線：只能寫入的金鑰、換主機或類型時移除金鑰、清掉 18.0.1.x 的副本、「可給客戶使用」、上線檢查、逾時、測試連線 |
 | `test_assistant.py` | 18 | AI 助理：機器人聯絡人、複製、名稱、「可用在 Live Chat」、頻道選擇、使用中保護、誰讀得到（系統管理員、線上客服管理員） |
 | `test_runtime_reads.py` | 40 | 執行時讀什麼：n8n 內容（`assistant`、`surface`、`contact`）、呼叫紀錄、用量、內部備註、依失敗種類的提醒與其認領、觸發時與執行時的未就緒處理、上限與被擋下的訊息、「無法回覆」提醒（10 分鐘間隔、未就緒與上限分開、沒通知到人不算、不與外鍵鎖衝突）、資料庫上限、每個程序的回覆名額、並行錯誤重拋、重試與時限、非預期錯誤的程式位置、回答的作者 |
@@ -865,6 +871,14 @@ odoo.addons.im_livechat_ai
 ---
 
 ## 更新日誌
+
+### v18.0.2.2.0
+
+合約 v1.4（見[升級到 18.0.2.2.0](#升級到-180220)）：
+
+- **回答結尾的範本行**（合約 3.14）：最後一個不是空白的行若只有 `[<字>]` 或 `[/<字>]`，`<字>` 是 `answer`、`assistant`、`context`、`end`、`eos`、`human`、`input`、`inst`、`instruction`、`output`、`question`、`reply`、`response`、`system`、`user` 之一（ASCII 大小寫皆可、前後空白不計），就連同它前面的空白一起移除，反覆進行；LiteLLM 回答與 n8n 的 `reply`、`replies`、`output` 都適用。在開頭標籤之前與之後各做一次（`[客戶] [Response]` 結果為空），移除 `[[handoff]]` 標記後再做一次。其他都不變（文字中間或同一行有其他字的 `[Response]`、`[回應]`、`[ Response ]`、全形括號、`[[handoff]]`）。實作在 `models/discuss_channel.py`（`TEMPLATE_WORDS`、`strip_template_lines`，線性時間），由 `clean_answer` 呼叫。
+- **合約 v1.4 套件**（一字不差）；`test_template_lines.py`。
+- 沒有欄位、沒有遷移、沒有新的翻譯字串。
 
 ### v18.0.2.1.0
 

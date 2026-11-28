@@ -24,3 +24,4 @@ from . import test_hardening
 from . import test_current_time
 from . import test_answer_labels
 from . import test_file_fallback
+from . import test_template_lines

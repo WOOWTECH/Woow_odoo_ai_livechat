@@ -1,5 +1,5 @@
 {
- "contract": "v1.3",
+ "contract": "v1.4",
  "about": "Request rules (CONTRACT.md 3.3, 3.6, 3.7, 3.14): vectors, the canned conversation and its earlier turn, speaker labels, the keys and types of the n8n body and the LiteLLM body, the ping, the current time, the file fallback, and the fixed values of each product (3.1).",
  "session": {
   "db_uuid": "0edfec80-6c1b-4f3e-9a52-7d1f00c0ffee",

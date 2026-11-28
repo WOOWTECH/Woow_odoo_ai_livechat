@@ -1,11 +1,11 @@
-# AI products contract, version 1.3
+# AI products contract, version 1.4
 
-- **Version:** v1.3, 2026-11-28. It replaces v1.2, which replaced v1.1 and v1. The rules of v1 stay; v1.1 states
+- **Version:** v1.4, 2026-11-29. It replaces v1.3, which replaced v1.2, v1.1 and v1. The rules of v1 stay; v1.1 states
   rules that v1's fixtures only implied, adds the speaker label (3.14) and the run-time gate (3.5), and its checks
   prove more; v1.2 adds the rule that rows created for a post get explicit values only (3.5, check 14); v1.3 adds
   the current time (3.6, 3.7), removes a speaker label a model copies into its answer (3.14), lets a turn go on
   when the model cannot read a file (3.7, check 15), and extends the explicit-values rule to `ir.default` rows
-  (3.5, check 14).
+  (3.5, check 14); v1.4 removes a line of a chat template that a model writes at the end of its answer (3.14).
 - **Products:**
   - Discuss AI (`woow_ai_contact`);
   - Project AI (`woow_ai_task`);
@@ -293,6 +293,7 @@ Every product uses these field names. The zh_TW labels are in 3.11.
 - `handoff_reason` counts only with `"handoff": true`. White space is collapsed first, then at most 300 characters are kept.
 - `<think>` blocks and special tokens are removed.
 - A speaker label the model copied to the start of a reply text is removed (3.14, "Labels in answers").
+- A template line at the end of a reply text is removed (3.14, "Template lines at the end of answers").
 - **Reply files.** A reply object may carry `attachments`: `{url, name}` or `{data_base64, name}`.
   - A file fetched by URL comes only from the download domains (3.3).
   - `data_base64` items, and `data:image` URIs in the text, are decoded without a download, with the same size
@@ -354,6 +355,8 @@ bytes: `data=<bytes>`, or `json=<object>`, which requests sends as bytes; never 
 - `<think>` blocks and special tokens are stripped.
 - A speaker label the model copied to the start of the answer is removed (3.14, "Labels in answers"), also when
   the answer was streamed.
+- A template line at the end of the answer is removed (3.14, "Template lines at the end of answers"), also when the
+  answer was streamed.
 - An empty answer is `invalid_response`. So is a stream that ends with neither `[DONE]` nor a `finish_reason`.
 - Usage: prompt, completion and total tokens.
   - The `input_tokens` and `output_tokens` aliases are accepted.
@@ -547,6 +550,25 @@ The other sections stay as each repository has them. Protocol details live in `d
   - This applies to every text the AI posts: n8n replies, LiteLLM answers, streamed or not, and the texts of a
     push API (Discuss AI, Project AI). An answer that held only labels is empty (`invalid_response`); a push text
     that held only labels is refused like an empty one.
+- **Template lines at the end of answers.** A model may end its answer with a line that holds only a word of a chat
+  template in brackets, a piece of the way prompts are formatted: Live Chat posted 「…所以今天不營業。」 and then a
+  line 「[Response]」 (2026-11-28). The person would read a stray English word.
+  - A template line is a line (the text between two line breaks `\n`, or before the first or after the last one)
+    that holds nothing but white space (as for labels: what `str.isspace()` counts, and U+200B, U+FEFF) and
+    `[`, an optional `/`, one of these words, and `]`: `answer`, `assistant`, `context`, `end`, `eos`, `human`,
+    `input`, `inst`, `instruction`, `output`, `question`, `reply`, `response`, `system`, `user`. The word is
+    compared without regard to ASCII case (`[Response]`, `[END]`, `[/INST]`). With any other character in the
+    brackets (a letter outside A–Z and a–z, a space, a colon), or with full-width brackets, it is no template line.
+  - Before an answer is posted, while its last line that is not blank is a template line, that line is removed
+    with the white space before it. This is done before and again after the labels at the start are removed
+    ("Labels in answers"), so a label followed by nothing but a template word leaves nothing.
+  - Nothing else is removed: a template word inside a line (「請按 [Reply] 回覆」), a template line at the start or
+    in the middle of the answer, and a line of another word (`[AI]`, `[注意]`) stay.
+  - This applies to every text the AI posts, as for labels: n8n replies, LiteLLM answers, streamed (on the whole
+    answer, once it has ended) or not, and the texts of a push API. An answer that held only template lines (and
+    labels) is empty (`invalid_response`); such a push text is refused like an empty one.
+  - Live Chat removes its `[[handoff]]` marker as before and cleans the text again after that, so a template line
+    before or after the marker is removed too.
 - A new source of such text needs a reviewer's check (section 4, item 9).
 
 ## 4. Keeping the products aligned
@@ -667,12 +689,13 @@ The other sections stay as each repository has them. Protocol details live in `d
 - the file fallback beyond check 15: the other statuses, documents, the step without any file part, call log rows;
 - the time zone choice of the current time (company, person, `UTC`);
 - the name-only labels in answers (3.14), where a product uses them;
+- labels and template lines in push texts, and Live Chat's template lines around its `[[handoff]]` marker (3.14);
 - server log lines of handlers other than the backend call (3.9);
 - the README sections (3.12) and the upgrade rules (3.13).
 
 ## 6. Package files and digests
 
-**Copies.** The source is the `contract/v1.3/` folder of the release workspace, until a repository has merged this
+**Copies.** The source is the `contract/v1.4/` folder of the release workspace, until a repository has merged this
 version. A repository copies it byte for byte:
 - `docs/CONTRACT.md` (this file) to `docs/CONTRACT.md`;
 - `MODULE/tests/contract/` to `<module>/tests/contract/`.
@@ -685,8 +708,8 @@ in `tests/contract/`, holds the SHA-256 of `SHA256SUMS`; check 7 compares them.
 | File | SHA-256 |
 |---|---|
 | `__init__.py` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| `answers.json` | `050edf4f2803d39573bd52d8832ac3ebe7b114dd5c593284e9fd190b0cd9658d` |
-| `glossary.json` | `0348148c7d7e1206b9e387e84e6bd323ead3b098ca7599eef53cf5482b2049be` |
-| `harness.py` | `bfe0ae9ebc67312f6610ff9b45c78c323714dda407df22e0187df3ec9f0d72b4` |
-| `render.json` | `08992ad0d56588c46d6594688676ed5186b93837323e88ed98a2c04e1abbdee1` |
-| `requests.json` | `925f1a77bba78c77ecbe7117e21cd24d967f54622ce113de1705e336d0d56768` |
+| `answers.json` | `cdd017cf7a0c57f67ef664228033287c3c2b6bdf3148de52a1b834e590e9ca0d` |
+| `glossary.json` | `f4e762a959ed94120613716d0eaf3bdb604da6a5d2a01c8d9c53af4df7c7fa20` |
+| `harness.py` | `aaef84107a9437cbed81f6ae0176d8e4f2c4493431fd178942614d52368d0bc0` |
+| `render.json` | `f2355cc54d52f0399dfdadfc3489a23588b22bbadd86adb8346a7096bc8f7656` |
+| `requests.json` | `fe545c67c22fac2f47402b7ca3d9926bc6c2009a09f9eed74f7047e35b643f54` |

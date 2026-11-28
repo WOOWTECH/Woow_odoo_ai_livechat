@@ -67,7 +67,8 @@ from .ai_connection import (
     N8N_DEFAULT_TIMEOUT,
     TEST_TIMEOUT,
 )
-from .discuss_channel import plan_file_parts, redact_base64, strip_handoff_marker, strip_speaker_labels
+from .discuss_channel import (plan_file_parts, redact_base64, strip_handoff_marker, strip_speaker_labels,
+                              strip_template_lines)
 
 _logger = logging.getLogger(__name__)
 
@@ -261,16 +262,18 @@ def strip_think(text):
 def clean_answer(text):
     """A text of the AI as it is posted (contract 3.14): strip_think until it changes nothing more (removing a
     reasoning block can join the halves of a special token, ``<|im<think>x</think>_end|>``; at most
-    MAX_CLEAN_PASSES passes), then the speaker labels at its start (strip_speaker_labels). Applied to every reply
-    text: the LiteLLM answer, the n8n ``reply`` / ``replies`` / ``output``, and again after the [[handoff]]
-    marker is removed."""
+    MAX_CLEAN_PASSES passes), the template lines at its end (strip_template_lines, contract v1.4), the speaker
+    labels at its start (strip_speaker_labels), and the template lines again (a label may have stood before a
+    template word). Applied to every reply text: the LiteLLM answer, the n8n ``reply`` / ``replies`` / ``output``,
+    and again after the [[handoff]] marker is removed."""
     text = strip_think(text)
     for _pass in range(MAX_CLEAN_PASSES):
         again = strip_think(text)
         if again == text:
             break
         text = again
-    return strip_speaker_labels(text)
+    text = strip_template_lines(text)
+    return strip_template_lines(strip_speaker_labels(text))
 
 
 def openai_reply_text(data):

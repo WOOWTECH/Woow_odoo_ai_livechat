@@ -3,12 +3,13 @@
     <data noupdate="1">
         <!-- Tag of the AI bot partners (they are archived, like Odoo chatbots) -->
         <record id="partner_category_ai_bot" model="res.partner.category">
-            <field name="name">AI 機器人</field>
+            <field name="name">AI Bot</field>
         </record>
 
-        <!-- Default AI Bot Partner: used as fallback author for AI-generated messages -->
+        <!-- Default AI Bot Partner: used as fallback author for AI-generated messages.
+             A partner's name is not translatable: the post_init hook writes it in the site's language. -->
         <record id="partner_ai_bot" model="res.partner">
-            <field name="name">AI 客服助理</field>
+            <field name="name">AI Customer Service Assistant</field>
             <field name="active" eval="False"/>
             <field name="category_id" eval="[(4, ref('partner_category_ai_bot'))]"/>
             <field name="image_1920" type="base64" file="im_livechat_ai/static/img/ai_bot.png"/>

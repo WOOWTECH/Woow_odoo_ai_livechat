@@ -19,6 +19,7 @@
 - [Three separate AI products](#three-separate-ai-products)
 - [Alignment (contract v1.4)](#alignment-contract-v14)
 - [Overview](#overview)
+- [Upgrading to 18.0.2.2.1](#upgrading-to-180221)
 - [Upgrading to 18.0.2.1.0](#upgrading-to-180210)
 - [Upgrading to 18.0.2.0.0](#upgrading-to-180200)
 - [Upgrading to 18.0.1.2.1](#upgrading-to-180121)
@@ -58,7 +59,7 @@ Live Chat AI is upgraded in place (18.0.2.0.0). The bridge `woow_ai_contact_live
 
 ## Alignment (contract v1.4)
 
-The three products are configured and run the same way through one written contract, [docs/CONTRACT.md](docs/CONTRACT.md): connection and assistant fields, roles and menus, how a turn runs, the n8n and LiteLLM wire formats, what people see, logs and usage, `neutralize.sql`, the zh_TW glossary and the upgrade rules. **This release (18.0.2.2.0) implements contract v1.4.** Live Chat is the text-only product: whole (not streamed) LiteLLM replies, no identity block in the system message, no speaker labels (the text as the person typed it), conversation events in the n8n `events`, clickable links only to the site's own hosts (contract 3.1). Since v1.3 every request carries the current time, a speaker label a model copies to the start of its answer is removed, and a file the model cannot read no longer makes the conversation fail (see [Upgrading to 18.0.2.1.0](#upgrading-to-180210)). Since v1.4 a template line such as `[Response]` that a model writes on the last line of its answer is removed too (see [Upgrading to 18.0.2.2.0](#upgrading-to-180220)).
+The three products are configured and run the same way through one written contract, [docs/CONTRACT.md](docs/CONTRACT.md): connection and assistant fields, roles and menus, how a turn runs, the n8n and LiteLLM wire formats, what people see, logs and usage, `neutralize.sql`, the zh_TW glossary and the upgrade rules. **This release (18.0.2.2.1) implements contract v1.4.** Live Chat is the text-only product: whole (not streamed) LiteLLM replies, no identity block in the system message, no speaker labels (the text as the person typed it), conversation events in the n8n `events`, clickable links only to the site's own hosts (contract 3.1). Since v1.3 every request carries the current time, a speaker label a model copies to the start of its answer is removed, and a file the model cannot read no longer makes the conversation fail (see [Upgrading to 18.0.2.1.0](#upgrading-to-180210)). Since v1.4 a template line such as `[Response]` that a model writes on the last line of its answer is removed too (see [Upgrading to 18.0.2.2.0](#upgrading-to-180220)).
 
 The contract package is copied byte for byte into `im_livechat_ai/tests/contract/` (fixtures, the shared checks, `SHA256SUMS` and `READY`; check with `cd im_livechat_ai/tests/contract && sha256sum -c SHA256SUMS`, which CI also runs). `tests/test_contract.py` runs the fifteen contract checks against this module's own code (test tag `woow_ai_contract`). Never edit the package here: a contract change is a new contract version.
 
@@ -81,6 +82,10 @@ Odoo only **records, forwards and manages** the conversation: the persona, tools
 **Limits live in the LiteLLM key.** Give each Live Chat connection its own LiteLLM virtual key with requests and tokens per minute, parallel requests and a budget. Odoo has no usage limit, only technical queue caps: one reply at a time per conversation, at most 30 unfinished replies per Live Chat channel (system parameter `im_livechat_ai.max_active_jobs`) and 60 for the whole database (`im_livechat_ai.max_active_jobs_total`; 0 turns either cap off), a 1.5 s debounce, at most 3 runs per reply job, and reply jobs older than 30 minutes are given up. Separately, each Odoo process lets only so many reply threads hold a database connection at the same time: half of what its connection pool (`db_maxconn`) leaves after the cron threads, so the other half stays free for web requests. A reply thread waits for such a slot holding no connection; one that waits too long leaves its job pending and the recovery cron runs it. A visitor message a cap refuses gets the same notice as a blocked channel, and the operators one alert, at most one per channel in 10 minutes. **AI Usage** counts replies and tokens per month, as a reference for invoicing by hand. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md#limits-and-queue-caps).
 
 ---
+
+## Upgrading to 18.0.2.2.1
+
+Texts only: the module's name, summary and description in Traditional Chinese, an app icon, and English source text for the last two places that had Chinese in the source (the "AI Bot" contact tag and an example in the help of **Human Handoff Keywords**). `-u im_livechat_ai` changes the tag's source text when it is still the seeded one; a zh_TW site keeps showing 「AI 機器人」. The module's default bot partner keeps its name; a new install names it in the site's language (the company's; when that is English or not set, the only installed language that is not English).
 
 ## Upgrading to 18.0.2.2.0
 
@@ -643,8 +648,8 @@ The request and answer formats are in [docs/PROTOCOL.md](docs/PROTOCOL.md): the 
 
 ```
 im_livechat_ai/
-├── __init__.py                          # uninstall hook (drops the 18.0.1.x key column)
-├── __manifest__.py                      # v18.0.2.2.0
+├── __init__.py                          # hooks: the default bot's name; uninstall (18.0.1.x key column)
+├── __manifest__.py                      # v18.0.2.2.1
 ├── models/
 │   ├── ai_connection.py                 # im_livechat.ai.connection 「AI 連線」: backend, URL,
 │   │                                    #   write-only key (SQL-only column), model, timeout,
@@ -681,8 +686,9 @@ im_livechat_ai/
 │                                        #   the assistants they may pick)
 ├── migrations/
 │   ├── 18.0.1.1.0/ 18.0.1.2.0/ 18.0.1.2.1/  # the 18.0.1.x upgrades (unchanged)
-│   └── 18.0.2.0.0/                      # guards, kept columns, connections and assistants
-├── tests/                               # 610 tests, the contract checks included
+│   ├── 18.0.2.0.0/                      # guards, kept columns, connections and assistants
+│   └── 18.0.2.2.1/                      # source text of the "AI Bot" tag
+├── tests/                               # 612 tests, the contract checks included
 │   └── contract/                        # contract v1.4 package (byte for byte, never edited)
 └── i18n/
     ├── im_livechat_ai.pot               # English source strings
@@ -734,7 +740,7 @@ A neutralized copy (`odoo neutralize`) never calls a real backend: the connectio
 
 ### Test Suite Overview
 
-The module has **610 automated tests** (Odoo 18.0-20250807, the production core; CI runs them on the current 18.0), the fifteen contract checks included. All HTTP calls are mocked: no key and no network access are needed.
+The module has **612 automated tests** (Odoo 18.0-20250807, the production core; CI runs them on the current 18.0), the fifteen contract checks included. All HTTP calls are mocked: no key and no network access are needed.
 
 | Test File | Tests | Coverage |
 |---|---|---|
@@ -853,6 +859,11 @@ Per AI connection: a LiteLLM server (`/v1/chat/completions`) or an n8n instance 
 ---
 
 ## Changelog
+
+### v18.0.2.2.1
+
+- **Texts**: module name, summary and description translated (zh_TW); app icon `static/description/icon.png`; English source text for the "AI Bot" tag (post-migrate, the seeded text only) and the example in the keywords' help; the default bot partner of a new install is named in the site's language.
+- No field, and nothing changes in what the AI backend receives.
 
 ### v18.0.2.2.0
 

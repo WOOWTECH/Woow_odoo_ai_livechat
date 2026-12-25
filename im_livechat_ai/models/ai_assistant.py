@@ -294,6 +294,29 @@ class LivechatAiAssistant(models.Model):
                 return code
         return 'en_US'
 
+    @api.model
+    def _site_lang(self):
+        """The language of a text this module writes for the whole site, when no
+        visitor or user is concerned: the company's; when that is English (what
+        Odoo sets by itself on a database created without a language) or not
+        set, the only installed language that is not English; else en_US."""
+        installed = {code for code, _name in self.env['res.lang'].get_installed()}
+        lang = self.env.company.partner_id.lang
+        if lang in installed and not lang.startswith('en'):
+            return lang
+        others = [code for code in installed if not code.startswith('en')]
+        return others[0] if len(others) == 1 else (lang if lang in installed else 'en_US')
+
+    @api.model
+    def _localize_default_bot(self):
+        """Name the module's default bot partner in the site's language. A
+        partner's name is not translatable, so the record is created with the
+        English name; any other name is an administrator's and stays."""
+        bot = self.env.ref(DEFAULT_BOT_XMLID, raise_if_not_found=False)
+        if bot and bot.sudo().name == 'AI Customer Service Assistant':
+            env = self.with_context(lang=self._site_lang()).env
+            bot.sudo().name = env._('AI Customer Service Assistant')
+
     def _error_text(self, lang=None):
         """The text the visitor gets when the AI cannot answer: the assistant's
         error message, or the default one in `lang`."""

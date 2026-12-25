@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 {
     'name': 'Live Chat AI Integration',
-    'version': '18.0.2.2.0',
+    'version': '18.0.2.2.1',
     'category': 'Website/Live Chat',
     'summary': 'Answer Live Chat visitors with an AI assistant (LiteLLM or n8n), configured in two layers: '
                'AI connections and AI assistants',
@@ -21,14 +21,13 @@ Two layers, aligned with Discuss AI and Project AI:
 Each product has its own core; nothing is shared.
 
 
-* AI Connections (「AI 連線」, system administrators only): backend type,
-  endpoint URL, write-only API key, model, timeout of one answer, retries,
+* AI Connections (system administrators only): backend type, endpoint URL,
+  write-only API key, model, timeout of one answer, retries,
   documents, content logging, "Safe for Customers", readiness and Test
   Connection
-* AI Assistants (「AI 助理」, system administrators only): the name visitors
-  see, avatar and archived bot partner, system prompt, error message,
+* AI Assistants (system administrators only): the name visitors see,
+  avatar and archived bot partner, system prompt, error message,
   history length, the AI connection, and "Available in Live Chat"
-  (「可用在 Live Chat」)
 * Live Chat channel, tab "AI Assistant" (Live Chat managers): pick one of the
   assistants available in Live Chat, turn the AI on; welcome and handoff
   texts, pause and wait minutes, keywords; the status of the AI
@@ -109,6 +108,7 @@ Configuration:
         # Data
         'data/ai_data.xml',
     ],
+    'post_init_hook': 'post_init_hook',
     'uninstall_hook': 'uninstall_hook',
     'installable': True,
     'auto_install': False,

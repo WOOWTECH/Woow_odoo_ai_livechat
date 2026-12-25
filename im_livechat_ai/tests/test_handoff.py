@@ -487,7 +487,11 @@ class TestBotPartnerTiming(TransactionCase):
         self.assertEqual(bot.name, '小幫手')
         self.assertFalse(bot.active, 'bot partners are archived (hidden from contacts)')
         self.assertIn(self.category, bot.category_id)
-        self.assertEqual(self.category.name, 'AI 機器人')
+        self.assertEqual(self.category.with_context(lang='en_US').name, 'AI Bot')
+        self.env['res.lang']._activate_lang('zh_TW')
+        self.env['ir.module.module']._load_module_terms(['im_livechat_ai'], ['zh_TW'], overwrite=True)
+        self.category.invalidate_recordset(['name'])
+        self.assertEqual(self.category.with_context(lang='zh_TW').name, 'AI 機器人')
 
     def test_not_created_without_ai(self):
         partners = self.env['res.partner'].with_context(active_test=False).search_count([])

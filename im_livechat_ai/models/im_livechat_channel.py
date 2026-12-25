@@ -459,7 +459,7 @@ class ImLivechatChannel(models.Model):
              'a visitor message contains one of them, the AI sends the handoff message at '
              'once without calling the backend, waits for an operator and notifies the '
              'operators. Chinese entries match anywhere in the message; English entries '
-             'match whole words or phrases only, case-insensitive. Example: 找真人,轉人工,'
+             'match whole words or phrases only, case-insensitive. Example: human agent,'
              'talk to a human.',
     )
     ai_pause_notice = fields.Text(

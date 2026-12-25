@@ -8,12 +8,14 @@ All HTTP is mocked; no real key is used.
 """
 
 import importlib.util
+import json
 import os
 from unittest.mock import MagicMock, patch
 
 import requests
 
 from odoo.exceptions import AccessError, ValidationError
+from odoo.modules.module import get_module_path
 from odoo.tests.common import TransactionCase, new_test_user
 from odoo.tools import mute_logger, sql
 
@@ -199,8 +201,57 @@ class TestBotPartnerProtection(ReviewCase):
 
     def test_default_bot_name(self):
         self.assertEqual(DEFAULT_BOT_NAME, 'AI Customer Service Assistant')
-        # the noupdate data record keeps its Chinese name
-        self.assertEqual(self.env.ref('im_livechat_ai.partner_ai_bot').name, 'AI 客服助理')
+        # the post_init hook wrote the noupdate record's name in the site's language
+        self.assertIn(self.env.ref('im_livechat_ai.partner_ai_bot').name, (DEFAULT_BOT_NAME, 'AI 客服助理'))
+
+    def test_default_bot_named_in_the_site_language(self):
+        bot = self.env.ref('im_livechat_ai.partner_ai_bot')
+        Assistant = self.env['im_livechat.ai.assistant']
+        company = self.env.company.partner_id
+        self.env['res.lang']._activate_lang('zh_TW')
+
+        def named(lang, *codes):
+            company.lang = lang
+            bot.name = DEFAULT_BOT_NAME
+            with patch.object(type(self.env['res.lang']), 'get_installed',
+                              lambda self: [(code, code) for code in codes]):
+                Assistant._localize_default_bot()
+            return bot.name
+
+        # the company's language
+        self.assertEqual(named('zh_TW', 'en_US', 'fr_FR', 'zh_TW'), 'AI 客服助理')
+        # an English company or none: the only installed language that is not English
+        self.assertEqual(named('en_US', 'en_US', 'zh_TW'), 'AI 客服助理')
+        self.assertEqual(named(False, 'en_US', 'zh_TW'), 'AI 客服助理')
+        # nothing tells it, or an English site
+        self.assertEqual(named('en_US', 'en_US', 'fr_FR', 'zh_TW'), DEFAULT_BOT_NAME)
+        self.assertEqual(named('en_US', 'en_US'), DEFAULT_BOT_NAME)
+        # a name of an administrator stays
+        company.lang = 'zh_TW'
+        bot.name = 'Service Bot'
+        Assistant._localize_default_bot()
+        self.assertEqual(bot.name, 'Service Bot')
+
+    def test_bot_tag_source_text_is_english(self):
+        """The 18.0.2.2.1 upgrade: the seeded Chinese source text becomes the zh_TW value."""
+        self.env['res.lang']._activate_lang('zh_TW')
+        category = self.env.ref('im_livechat_ai.partner_category_ai_bot')
+        path = os.path.join(get_module_path('im_livechat_ai'), 'migrations', '18.0.2.2.1', 'post-migrate.py')
+        spec = importlib.util.spec_from_file_location('im_livechat_ai_post_2_2_1', path)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+
+        def upgraded(stored):
+            self.env.flush_all()
+            self.env.cr.execute('UPDATE res_partner_category SET name = %s WHERE id = %s',
+                                (json.dumps(stored), category.id))
+            script.migrate(self.env.cr, '18.0.2.2.0')
+            self.env.invalidate_all()
+            return [category.with_context(lang=lang).name for lang in ('en_US', 'zh_TW')]
+
+        self.assertEqual(upgraded({'en_US': 'AI 機器人'}), ['AI Bot', 'AI 機器人'])
+        self.assertEqual(upgraded({'en_US': 'AI 機器人', 'zh_TW': '機器人'}), ['AI Bot', '機器人'])
+        self.assertEqual(upgraded({'en_US': '自訂標籤'}), ['自訂標籤', '自訂標籤'], 'a changed name stays')
 
 
 class TestConnectionTestPermission(ReviewCase):

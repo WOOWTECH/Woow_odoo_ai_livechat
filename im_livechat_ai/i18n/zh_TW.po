@@ -1143,13 +1143,6 @@ msgid "Operators Told the Reply Queue Is Full"
 msgstr "已告知客服人員回覆佇列已滿"
 
 #. module: im_livechat_ai
-#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_channel__ai_handoff_keywords
-msgid ""
-"Optional, empty by default: the AI backend decides when the visitor wants a human (it ends its reply with [[handoff]], n8n answers \"handoff\": true). Comma-separated words or phrases checked before the backend is called: when a visitor message contains one of them, the AI sends the handoff message at once without calling the backend, waits for an operator and notifies the operators. Chinese entries match anywhere in the message; English entries match whole words or phrases only, case-insensitive. Example: human agent,talk to a human."
-msgstr ""
-"選填，預設空白：由 AI 後端判斷訪客是否要找真人（回覆最後寫 [[handoff]]，n8n 回 \"handoff\": true）。這裡以逗號分隔的字詞或片語會在呼叫後端之前先檢查：訪客訊息含其中之一時，AI 不呼叫後端、直接回一次轉接訊息、通知客服並等候客服接手。中文關鍵字出現在訊息任何位置都算；英文字詞要整個字或整個片語相符，不分大小寫。例如：找真人,轉人工,talk to a human。"
-
-#. module: im_livechat_ai
 #: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_connection_form
 msgid "Optional. Leave empty to keep the current secret"
 msgstr "選填。留空則保留目前的簽章金鑰"
@@ -2502,6 +2495,74 @@ msgid ""
 msgstr "機器人的回答貼出後的訊息編號（比上面的編號新），以逗號分隔：這些訊息不會再送回給機器人。"
 
 #. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_im_livechat_channel__ai_answer_offline
+msgid "Answer When No Operator Is Online"
+msgstr "沒有客服在線時仍由 AI 接待"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_im_livechat_channel__ai_offline_handoff_message
+msgid "Handoff Message (Nobody Online)"
+msgstr "轉接訊息（沒有客服在線）"
+
+#. module: im_livechat_ai
+#. odoo-python
+msgid ""
+"Nobody from our team is online right now. Please leave your name and a phone"
+" number or email address here; we will contact you when we are back. "
+"Meanwhile I can keep answering your questions."
+msgstr "目前沒有真人客服在線。請在這裡留下您的姓名和電話或 Email，我們上班後會跟您聯絡。這段時間您仍可以繼續問我問題。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_channel__ai_handoff_keywords
+msgid ""
+"Optional, empty by default: the AI backend decides when the visitor wants a "
+"human (it ends its reply with [[handoff]], n8n answers \"handoff\": true). "
+"Comma-separated words or phrases checked before the backend is called: when "
+"a visitor message contains one of them, the AI sends the handoff message at "
+"once without calling the backend, waits for an operator and notifies the "
+"operators. Chinese entries match anywhere in the message; English entries "
+"match whole words or phrases only, case-insensitive. Example: human "
+"agent,talk to a human. With a woowtechbot / MausBot connection an empty "
+"field means the built-in list, because the bot does not decide the handoff."
+msgstr ""
+"選填，預設空白：由 AI 後端判斷訪客是否要找真人（回覆最後寫 [[handoff]]，n8n 回 \"handoff\": true）。這裡以逗號分隔的字詞或片語會在呼叫後端之前先檢查：訪客訊息含其中之一時，AI 不呼叫後端、直接回一次轉接訊息、通知客服並等候客服接手。中文關鍵字出現在訊息任何位置都算；英文字詞要整個字或整個片語相符，不分大小寫。例如：找真人,轉人工,talk to a human。連線是 woowtechbot／MausBot 時，留空代表使用內建的關鍵字，因為機器人不會判斷是否轉真人。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_channel__ai_offline_handoff_message
+msgid "Sent to the visitor who asks for a human while no operator is online."
+msgstr "沒有客服在線時，訪客要求真人客服就會收到這則訊息。"
+
+#. module: im_livechat_ai
+#. odoo-python
+msgid ""
+"The visitor in conversation \"%(session)s\" asked for a human while no "
+"operator was online. The AI asked for their contact details and keeps "
+"answering. Please open the conversation and get back to the visitor."
+msgstr "沒有客服在線時，對話「%(session)s」的訪客要求真人客服。AI 已請對方留下聯絡方式，並會繼續回答。請打開這段對話，回覆這位訪客。"
+
+#. module: im_livechat_ai
+#. odoo-python
+msgid "Visitor"
+msgstr "訪客"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_channel__ai_answer_offline
+msgid ""
+"Visitors see the chat button and get AI answers also while no operator of "
+"the channel is online. A visitor who asks for a human then is asked for "
+"contact details, the operators are notified, and the AI keeps answering. "
+"When unticked, the chat button is hidden while no operator is online."
+msgstr ""
+"這個頻道沒有客服在線時，訪客仍看得到聊天按鈕，並由 AI 回答。這時訪客若要求真人客服，AI 會請對方留下聯絡方式並通知客服人員，然後繼續回答。取消勾選後，沒有客服在線時就不顯示聊天按鈕。"
+
+#. module: im_livechat_ai
+#: model_terms:ir.ui.view,arch_db:im_livechat_ai.im_livechat_channel_view_form_inherit_ai
+msgid ""
+"While no operator is online there is no wait: the visitor is asked for contact\n"
+"                            details, the operators are notified and the AI keeps answering."
+msgstr "沒有客服在線時不會等候：AI 會請訪客留下聯絡方式並通知客服人員，然後繼續回答。"
+
+#. module: im_livechat_ai
 #: model:ir.module.module,shortdesc:base.module_im_livechat_ai
 msgid "Live Chat AI Integration"
 msgstr "線上客服 AI 整合"
@@ -2580,6 +2641,9 @@ msgid ""
 "  was not given yet; the assistant's system prompt and the content of files\n"
 "  are not sent; a thread the bot no longer knows is started again with the\n"
 "  earlier messages (contract v1.5)\n"
+"* No operator online: the AI still receives the visitors (a switch of the\n"
+"  channel, on by default); a visitor who asks for a human is asked for\n"
+"  contact details and the operators are notified\n"
 "* AI disclosure: robot avatar on the AI bot and an AI welcome message\n"
 "* Call logs (one per request, kept 30 days) and monthly usage, system\n"
 "  administrators only; content is stored only while enabled on the\n"
@@ -2647,6 +2711,8 @@ msgstr ""
 "* woowtechbot／MausBot（Bot API）：一條連線對應一隻機器人；機器人把每個對話存在自己的對話串裡，\n"
 "  所以 Odoo 只送機器人還沒收到的內容；助理的系統提示詞與檔案內容都不送出；機器人不再認得的對話串\n"
 "  會帶著先前的訊息重新開始（合約 v1.5）\n"
+"* 沒有客服在線時仍由 AI 接待訪客（頻道上的開關，預設開啟）；訪客要求真人客服時，AI 會請對方留下聯絡方式，\n"
+"  並通知客服人員\n"
 "* AI 揭露：AI 機器人使用機器人頭像，並有 AI 歡迎訊息\n"
 "* 呼叫紀錄（每個請求一筆，保留 30 天）與每月用量，限系統管理員；只有在連線上開啟時才會儲存內容\n"
 "* 用量限制設在 LiteLLM 金鑰上；Odoo 只保留技術性的佇列上限\n"

@@ -68,6 +68,8 @@
                         <field name="ai_handoff_keywords"/>
                         <field name="ai_handoff_message"/>
                         <field name="ai_pause_notice"/>
+                        <field name="ai_answer_offline"/>
+                        <field name="ai_offline_handoff_message" invisible="not ai_answer_offline"/>
                         <div class="text-muted" colspan="2">
                             When an operator posts in a conversation, the AI stays silent for the pause
                             minutes (every operator message extends it). When the visitor asks for a human
@@ -76,6 +78,10 @@
                             visitor message during the wait gets the waiting notice once. If no operator
                             replies before the wait ends, the AI answers the messages the visitor wrote
                             meanwhile.
+                        </div>
+                        <div class="text-muted" colspan="2" invisible="not ai_answer_offline">
+                            While no operator is online there is no wait: the visitor is asked for contact
+                            details, the operators are notified and the AI keeps answering.
                         </div>
                     </group>
                 </page>

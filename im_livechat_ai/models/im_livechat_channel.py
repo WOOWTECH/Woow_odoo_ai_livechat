@@ -130,6 +130,8 @@ LEGACY_ERROR_MESSAGE = (
 )
 # Handoff keywords are an optional pre-filter (owner decision 40): empty by
 # default, the backend decides the handoff ([[handoff]] / n8n "handoff").
+# Odoo does not ask a woowtechbot / MausBot bot to decide it, so for the Bot
+# API an empty field means this list (18.0.2.4.0).
 # The 18.0.1.1.0 default list, cleared by the 18.0.1.2.0 migration where a
 # channel still has it; also the example in the help text.
 HANDOFF_KEYWORDS_1_1_0 = (
@@ -139,6 +141,12 @@ HANDOFF_KEYWORDS_1_1_0 = (
 # The earlier default; the 18.0.1.1.0 post-migration replaced it.
 LEGACY_HANDOFF_KEYWORDS = '真人,客服,人工,真人客服,human,agent,operator'
 DEFAULT_HANDOFF_MESSAGE = 'We have notified our team. Please wait a moment.'
+# The answer to a handoff request while no operator is online (18.0.2.4.0): nobody can take over, so the visitor
+# is asked for contact details and the AI keeps answering.
+DEFAULT_OFFLINE_HANDOFF_MESSAGE = (
+    'Nobody from our team is online right now. Please leave your name and a phone number or email address here; '
+    'we will contact you when we are back. Meanwhile I can keep answering your questions.'
+)
 DEFAULT_HANDOFF_PAUSE_MINUTES = 30  # after an operator's reply
 DEFAULT_HANDOFF_WAIT_MINUTES = 10  # after a visitor's handoff request, then the AI resumes
 MAX_HANDOFF_PAUSE_MINUTES = 1440
@@ -153,6 +161,13 @@ DEFAULT_WELCOME_MESSAGE = (
     'Hello, I am the AI customer service assistant. How can I help you? To talk to a person, type '
     '"talk to a human".'
 )
+# Channel field -> its default text
+DEFAULT_TEXTS = {
+    'ai_welcome_message': DEFAULT_WELCOME_MESSAGE,
+    'ai_handoff_message': DEFAULT_HANDOFF_MESSAGE,
+    'ai_pause_notice': DEFAULT_PAUSE_NOTICE,
+    'ai_offline_handoff_message': DEFAULT_OFFLINE_HANDOFF_MESSAGE,
+}
 DEFAULT_BOT_NAME = 'AI Customer Service Assistant'
 LEGACY_BOT_NAME = 'AI Assistant'  # the 18.0.1.0.x default, renamed by the 18.0.1.1.0 migration
 # Only Live Chat managers configure the AI of a channel; the ai_* fields are
@@ -415,6 +430,11 @@ class ImLivechatChannel(models.Model):
         return self.env._('Hello, I am the AI customer service assistant. How can I help you? To talk to a '
                           'person, type "talk to a human".')
 
+    def _default_ai_offline_handoff_message(self):
+        return self.env._('Nobody from our team is online right now. Please leave your name and a phone number or '
+                          'email address here; we will contact you when we are back. Meanwhile I can keep answering '
+                          'your questions.')
+
     # --- AI (Live Chat managers) ---
     ai_enabled = fields.Boolean(
         string='Answer With AI',
@@ -465,7 +485,8 @@ class ImLivechatChannel(models.Model):
              'once without calling the backend, waits for an operator and notifies the '
              'operators. Chinese entries match anywhere in the message; English entries '
              'match whole words or phrases only, case-insensitive. Example: human agent,'
-             'talk to a human.',
+             'talk to a human. With a woowtechbot / MausBot connection an empty field '
+             'means the built-in list, because the bot does not decide the handoff.',
     )
     ai_pause_notice = fields.Text(
         string='Waiting Notice',
@@ -488,6 +509,20 @@ class ImLivechatChannel(models.Model):
         groups=AI_CONFIG_GROUP,
         default=_default_ai_handoff_message,
         help='Sent to the visitor when they ask for a human operator',
+    )
+    ai_answer_offline = fields.Boolean(
+        string='Answer When No Operator Is Online',
+        groups=AI_CONFIG_GROUP,
+        default=True,
+        help='Visitors see the chat button and get AI answers also while no operator of the channel is online. '
+             'A visitor who asks for a human then is asked for contact details, the operators are notified, and '
+             'the AI keeps answering. When unticked, the chat button is hidden while no operator is online.',
+    )
+    ai_offline_handoff_message = fields.Text(
+        string='Handoff Message (Nobody Online)',
+        groups=AI_CONFIG_GROUP,
+        default=_default_ai_offline_handoff_message,
+        help='Sent to the visitor who asks for a human while no operator is online.',
     )
     # Technical: operators were told once that the AI of this channel cannot
     # answer; cleared when the AI answers again (one alert per blocked period).
@@ -715,8 +750,55 @@ class ImLivechatChannel(models.Model):
         infos = super()._get_channel_infos()
         channel = self.sudo()
         if channel.ai_enabled:
-            infos['default_message'] = channel.ai_welcome_message or self.env._(DEFAULT_WELCOME_MESSAGE)
+            infos['default_message'] = self._ai_text(channel.ai_welcome_message, DEFAULT_WELCOME_MESSAGE)
         return infos
+
+    # --- No operator online (18.0.2.4.0) ---
+
+    def _ai_serves_offline(self):
+        """True when the AI receives visitors although no operator is online:
+        the AI is on, "Answer When No Operator Is Online" is ticked and the
+        assistant can answer. A channel whose AI cannot answer stays hidden."""
+        self.ensure_one()
+        channel = self.sudo()
+        return bool(channel.ai_enabled and channel.ai_answer_offline and not channel.available_operator_ids
+                    and channel._ai_offline_operator() and channel._ai_connection_is_ready())
+
+    def _ai_offline_operator(self, previous_operator_id=None):
+        """The operator a conversation is assigned to while none is online: the
+        previous one when still an operator of the channel, else the first one
+        (an internal user). The conversation is in their Discuss when they are
+        back. Without any operator the channel cannot open a conversation."""
+        self.ensure_one()
+        operators = self.sudo().user_ids.filtered(lambda user: user.active and not user.share).sorted('id')
+        previous = operators.filtered(lambda user: user.partner_id.id == previous_operator_id)
+        return (previous or operators)[:1]
+
+    def _get_livechat_discuss_channel_vals(self, anonymous_name, previous_operator_id=None, chatbot_script=None,
+                                           user_id=None, country_id=None, lang=None):
+        """A new conversation without a chatbot may be opened while no operator
+        is online (see _get_operator)."""
+        channel = self if chatbot_script else self.with_context(im_livechat_ai_offline=True)
+        return super(ImLivechatChannel, channel)._get_livechat_discuss_channel_vals(
+            anonymous_name, previous_operator_id=previous_operator_id, chatbot_script=chatbot_script,
+            user_id=user_id, country_id=country_id, lang=lang)
+
+    def _get_operator(self, previous_operator_id=None, lang=None, country_id=None):
+        """Only for a new conversation: a chatbot script that looks for an
+        operator must still find nobody, so its own steps go on."""
+        operator = super()._get_operator(previous_operator_id=previous_operator_id, lang=lang, country_id=country_id)
+        if not operator and self.env.context.get('im_livechat_ai_offline') and self._ai_serves_offline():
+            return self._ai_offline_operator(previous_operator_id)
+        return operator
+
+    def get_livechat_info(self, username=None):
+        """The chat widget is loaded although no operator is online."""
+        info = super().get_livechat_info(username=username)
+        if not info['available'] and self._ai_serves_offline():
+            info['available'] = True
+            info['options'] = self._get_channel_infos()
+            info['options']['default_username'] = username if username is not None else self.env._('Visitor')
+        return info
 
     # --- Bot partners ---
 
@@ -757,6 +839,8 @@ class ImLivechatChannel(models.Model):
         """Keywords, lower case, inner whitespace collapsed to one space."""
         self.ensure_one()
         raw = self.sudo().ai_handoff_keywords or ''
+        if not raw.strip() and self._ai_connection_record().backend_type == BACKEND_BOT_API:
+            raw = HANDOFF_KEYWORDS_1_1_0  # Odoo does not ask the bot to decide the handoff
         return [' '.join(k.lower().split()) for k in re.split(r'[,，、\n]', raw) if k.strip()]
 
     def _ai_is_handoff_request(self, text):
@@ -794,9 +878,41 @@ class ImLivechatChannel(models.Model):
         """Environment translating into `lang` (an installed language, else the current one)."""
         return self.with_context(lang=self.env['im_livechat.ai.assistant']._installed_lang(lang)).env
 
+    def _ai_text(self, stored, default, lang=None):
+        """A visitor text of the channel in the visitor's language: a text the
+        administrator wrote is sent as written; an empty field and a default
+        text nobody changed (English, or its translation in an installed
+        language) are the default in `lang`."""
+        env = self._ai_lang_env(lang)
+        if (stored or '').strip():
+            langs = [code for code, _name in self.env['res.lang'].get_installed()]
+            defaults = {default} | {self.with_context(lang=code).env._(default) for code in langs}
+            if stored.strip() not in defaults:
+                return stored
+        return env._(default)
+
+    @api.model
+    def _ai_localize_default_texts(self):
+        """Put the default texts nobody changed in the site's language, so an
+        administrator reads what the visitors get. A default is computed while
+        the module is installed, when the language is English."""
+        env = self.with_context(lang=self.env['im_livechat.ai.assistant']._site_lang()).env
+        changed = 0
+        for channel in self.sudo().with_context(active_test=False).search([]):
+            vals = {name: env._(default) for name, default in DEFAULT_TEXTS.items()
+                    if (channel[name] or '').strip() == default and env._(default) != default}
+            if vals:
+                channel.write(vals)
+                changed += 1
+        return changed
+
     def _ai_handoff_message_text(self, lang=None):
         self.ensure_one()
-        return self.sudo().ai_handoff_message or self._ai_lang_env(lang)._(DEFAULT_HANDOFF_MESSAGE)
+        return self._ai_text(self.sudo().ai_handoff_message, DEFAULT_HANDOFF_MESSAGE, lang)
+
+    def _ai_offline_handoff_message_text(self, lang=None):
+        self.ensure_one()
+        return self._ai_text(self.sudo().ai_offline_handoff_message, DEFAULT_OFFLINE_HANDOFF_MESSAGE, lang)
 
     def _ai_pause_notice_text(self, lang=None):
         """The waiting notice with %(minutes)s replaced by the wait minutes.
@@ -806,7 +922,7 @@ class ImLivechatChannel(models.Model):
         The bot message escapes the text when it is posted.
         """
         self.ensure_one()
-        text = self.sudo().ai_pause_notice or self._ai_lang_env(lang)._(DEFAULT_PAUSE_NOTICE)
+        text = self._ai_text(self.sudo().ai_pause_notice, DEFAULT_PAUSE_NOTICE, lang)
         return _PAUSE_NOTICE_PLACEHOLDER_RE.sub(str(self._ai_wait_minutes()), text)
 
     def _ai_error_text(self, lang=None):

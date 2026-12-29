@@ -14,7 +14,22 @@ from werkzeug.exceptions import NotFound
 from odoo import SUPERUSER_ID, http
 from odoo.http import request
 
+from odoo.addons.im_livechat.controllers.main import LivechatController
+
 from ..models.discuss_channel import ATTACHMENT_ROUTE, check_token
+
+
+class LivechatAiController(LivechatController):
+
+    @http.route()
+    def livechat_init(self, channel_id):
+        """The chat button is shown while no operator is online when the AI receives the visitors (18.0.2.4.0).
+        A rule that hides the button on this page still hides it."""
+        result = super().livechat_init(channel_id)
+        if not result['available_for_me'] and (result.get('rule') or {}).get('action') != 'hide_button':
+            channel = request.env['im_livechat.channel'].sudo().browse(channel_id).exists()
+            result['available_for_me'] = bool(channel) and channel._ai_serves_offline()
+        return result
 
 
 class LivechatAiAttachmentController(http.Controller):

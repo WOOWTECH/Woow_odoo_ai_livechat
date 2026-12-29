@@ -5,8 +5,9 @@ from . import models
 
 
 def post_init_hook(env):
-    """The default bot's name in the site's language (a new install only)."""
+    """The default bot's name and the channels' default texts in the site's language (a new install only)."""
     env['im_livechat.ai.assistant']._localize_default_bot()
+    env['im_livechat.channel']._ai_localize_default_texts()
 
 
 def uninstall_hook(env):

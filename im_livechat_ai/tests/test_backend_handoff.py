@@ -40,6 +40,8 @@ class BackendHandoffCase(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # an operator is online: the visitor waits for one (nobody online: test_answer_offline.py)
+        cls.startClassPatcher(patch('odoo.addons.bus.models.res_users.ResUsers._is_user_available', lambda user: True))
         cls.operator_user = new_test_user(
             cls.env, login='bh_operator', name='客服小明',
             groups='base.group_user,im_livechat.im_livechat_group_user',

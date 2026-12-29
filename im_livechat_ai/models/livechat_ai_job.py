@@ -935,6 +935,9 @@ class LivechatAiJob(models.Model):
             self._finish('skipped', 'the AI is off')
             commit_step()
             return
+        if not session._ai_is_paused() and channel._ai_serves_offline():
+            self._process_offline_handoff(commit_step, HANDOFF_KEYWORD)
+            return
         message = channel._create_bot_message(self.env, session,
                                               channel._ai_handoff_message_text(self._visitor_lang()))
         self.write({'handoff_source': HANDOFF_KEYWORD})
@@ -952,6 +955,37 @@ class LivechatAiJob(models.Model):
         self._notify_operators(build, notification_type='warning')
         commit_step()
 
+    def _process_offline_handoff(self, commit_step, source, reason=None):
+        """The visitor asked for a human while no operator is online
+        (18.0.2.4.0): ask for contact details, keep the AI answering (no
+        pause) and tell the operators, who read it when they are back. A
+        visitor who asks again within the wait minutes gets the message again,
+        the operators no second notification."""
+        channel = self.livechat_channel_id
+        session = self.discuss_channel_id
+        minutes = channel._ai_wait_minutes()
+        told = bool(self.sudo().search_count([
+            ('discuss_channel_id', '=', session.id), ('id', '!=', self.id), ('handoff_source', '!=', False),
+            ('finished_at', '>=', fields.Datetime.now() - timedelta(minutes=minutes)),
+        ], limit=1))
+        message = channel._create_bot_message(self.env, session,
+                                              channel._ai_offline_handoff_message_text(self._visitor_lang()))
+        self.write({'handoff_source': source, 'handoff_reason': reason or False})
+        self._finish('done', False, reply_message=message)
+        self._supersede_older()
+        commit_step()
+        if told:
+            return
+        name = session.display_name
+
+        def build(env):
+            return (env._('The visitor in conversation "%(session)s" asked for a human while no operator was online. '
+                          'The AI asked for their contact details and keeps answering. Please open the conversation '
+                          'and get back to the visitor.', session=name),
+                    env._('Live Chat AI: the visitor asked for a human'))
+        self._notify_operators(build, notification_type='warning')
+        commit_step()
+
     def _process_backend_handoff(self, commit_step, posted, reason=None):
         """The backend's answer asked for a human ([[handoff]] or n8n
         "handoff": true) and its text, if any, was posted as `posted`; the
@@ -962,6 +996,9 @@ class LivechatAiJob(models.Model):
         operators are notified, with the reason when n8n gave one."""
         channel = self.livechat_channel_id
         session = self.discuss_channel_id
+        if channel._ai_serves_offline():
+            self._process_offline_handoff(commit_step, HANDOFF_BACKEND, reason=reason)
+            return
         if not posted:
             posted = [channel._create_bot_message(self.env, session,
                                                   channel._ai_handoff_message_text(self._visitor_lang()))]

@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 18.0-20250807\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-28 05:03+0000\n"
-"PO-Revision-Date: 2026-11-28 05:03+0000\n"
+"POT-Creation-Date: 2026-12-29 00:49+0000\n"
+"PO-Revision-Date: 2026-12-29 00:49+0000\n"
 "Last-Translator: \n"
 "Language-Team: \n"
 "MIME-Version: 1.0\n"
@@ -84,6 +84,11 @@ msgstr ""
 #: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_assistant_list
 #: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_connection_form
 msgid "AI Assistants"
+msgstr ""
+
+#. module: im_livechat_ai
+#: model:res.partner.category,name:im_livechat_ai.partner_category_ai_bot
+msgid "AI Bot"
 msgstr ""
 
 #. module: im_livechat_ai
@@ -182,11 +187,6 @@ msgstr ""
 #. odoo-python
 #: code:addons/im_livechat_ai/models/ai_assistant.py:0
 msgid "AI on"
-msgstr ""
-
-#. module: im_livechat_ai
-#: model:res.partner.category,name:im_livechat_ai.partner_category_ai_bot
-msgid "AI Bot"
 msgstr ""
 
 #. module: im_livechat_ai
@@ -297,6 +297,26 @@ msgid "Blocked"
 msgstr ""
 
 #. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread
+msgid "Bot API Thread"
+msgstr ""
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_key
+msgid "Bot API Thread Belongs To"
+msgstr ""
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_message_id
+msgid "Bot API Thread: Answered Up To"
+msgstr ""
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_reply_ids
+msgid "Bot API Thread: Answers Posted"
+msgstr ""
+
+#. module: im_livechat_ai
 #: model:ir.model.fields,field_description:im_livechat_ai.field_im_livechat_ai_assistant__partner_id
 #: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_assistant_form
 msgid "Bot Partner"
@@ -387,6 +407,12 @@ msgstr ""
 msgid ""
 "Connection OK (HTTP 200), but the model \"%(model)s\" is not in the list of "
 "models this key can use. Check the model name."
+msgstr ""
+
+#. module: im_livechat_ai
+#. odoo-python
+#: code:addons/im_livechat_ai/models/ai_connection.py:0
+msgid "Connection OK: the key is valid and the Bot API is on."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -573,6 +599,14 @@ msgid "Error Message"
 msgstr ""
 
 #. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_discuss_channel__ai_bot_thread_message_id
+msgid ""
+"Every message of this conversation up to this id was given to the bot in a "
+"turn whose answer was posted. Newer messages are sent to the bot as earlier "
+"messages."
+msgstr ""
+
+#. module: im_livechat_ai
 #: model:ir.model.fields.selection,name:im_livechat_ai.selection__im_livechat_ai_job__state__failed
 #: model_terms:ir.ui.view,arch_db:im_livechat_ai.im_livechat_ai_job_view_search
 #: model_terms:ir.ui.view,arch_db:im_livechat_ai.llm_api_log_view_search
@@ -729,6 +763,13 @@ msgid ""
 msgstr ""
 
 #. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_discuss_channel__ai_bot_thread_reply_ids
+msgid ""
+"Ids of the messages the answers of the bot were posted as (newer than the id"
+" above), separated by commas: they are never sent back to the bot."
+msgstr ""
+
+#. module: im_livechat_ai
 #: model:ir.model.fields,field_description:im_livechat_ai.field_im_livechat_ai_assistant__image_1920
 msgid "Image"
 msgstr ""
@@ -759,6 +800,17 @@ msgid ""
 "Images are always sent inline. Documents of at most 4 MB are sent as they are (Odoo\n"
 "                                converts nothing) or as links. n8n backends get every attachment as a signed download\n"
 "                                link (the workflow downloads it). Replies are text only."
+msgstr ""
+
+#. module: im_livechat_ai
+#: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_connection_form
+msgid ""
+"In woowtechbot / MausBot, open the bot's settings, turn the Bot API on and copy its\n"
+"                                address and its key (bak_…) here. One connection is one bot. The bot keeps each\n"
+"                                conversation in a thread of its own and answers from its own instructions, memory\n"
+"                                and model: the system prompt of an AI assistant is not sent, and the bot gets the\n"
+"                                names of files, never their content. The bot's server takes 10 messages a minute per\n"
+"                                key."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -847,11 +899,13 @@ msgstr ""
 #: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__api_key
 msgid ""
 "LiteLLM (required): sent as \"Authorization: Bearer\" (a LiteLLM virtual "
-"key: rate limits are set there). n8n (optional): the signing secret of the "
-"X-Woow-Signature HMAC (never sent); without one requests are not signed, "
-"e.g. for a public n8n Chat Trigger. Leave empty to keep the current key; the"
-" saved key is never shown again. Changing the endpoint host or the backend "
-"type removes the saved key, so it is never sent to another server: enter it "
+"key: rate limits are set there). woowtechbot / MausBot (required): the bak_…"
+" key of the bot's Bot API, sent the same way; never use a key marked \"Acts "
+"as me\" for customers. n8n (optional): the signing secret of the X-Woow-"
+"Signature HMAC (never sent); without one requests are not signed, e.g. for a"
+" public n8n Chat Trigger. Leave empty to keep the current key; the saved key"
+" is never shown again. Changing the endpoint host or the backend type "
+"removes the saved key, so it is never sent to another server: enter it "
 "again."
 msgstr ""
 
@@ -861,7 +915,10 @@ msgid ""
 "LiteLLM connections are chat-only (Odoo sends the conversation, never "
 "tools): always safe. n8n: tick it only after checking that the workflow "
 "looks up no company data, calls no tools and keeps no memory across "
-"conversations; it is cleared when the endpoint URL or the backend type "
+"conversations; woowtechbot / MausBot: tick it only after checking in the "
+"bot's settings that the key does not act as the bot's owner (\"Acts as me\" "
+"is off) and that the bot's instructions and memory hold nothing a customer "
+"may not read; it is cleared when the endpoint URL or the backend type "
 "changes. Live Chat visitors are mostly anonymous customers: a channel whose "
 "AI assistant uses a connection that is not safe shows a warning."
 msgstr ""
@@ -903,14 +960,19 @@ msgid ""
 "LiteLLM: Odoo sends the conversation to /v1/chat/completions and posts the "
 "answer; it never sends tools, so the connection is chat-only. n8n: Odoo "
 "sends the conversation to a webhook; what the workflow does (data lookups, "
-"tools, memory) is up to the workflow."
+"tools, memory) is up to the workflow. woowtechbot / MausBot: one bot of that"
+" server answers through its Bot API; the bot keeps the conversation, and its"
+" own instructions, memory and model decide the answer (the system prompt of "
+"the AI assistant is not sent)."
 msgstr ""
 
 #. module: im_livechat_ai
 #: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__endpoint_url
 msgid ""
 "LiteLLM: the base URL ending in /v1 (…/chat/completions is added). n8n: the "
-"full production webhook URL (a Chat Trigger: …/webhook/<id>/chat). Must be "
+"full production webhook URL (a Chat Trigger: …/webhook/<id>/chat). "
+"woowtechbot / MausBot: the Bot API address the bot's settings show "
+"(…/hooks/api/bots/<bot id>/messages); one connection is one bot. Must be "
 "https, except localhost and *.svc.cluster.local."
 msgstr ""
 
@@ -998,6 +1060,17 @@ msgid ""
 "                                conversations. It is cleared when the endpoint URL or the backend type changes. A\n"
 "                                Live Chat channel whose AI assistant uses a connection that is not safe shows a\n"
 "                                warning."
+msgstr ""
+
+#. module: im_livechat_ai
+#: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_connection_form
+msgid ""
+"Live Chat visitors are mostly anonymous customers. Tick it only after checking, in\n"
+"                                the Bot API section of the bot's settings, that \"Acts as me\" is off for this key (a\n"
+"                                key that acts as the owner gives whoever writes to the bot its full tools), and that\n"
+"                                the bot's instructions and memory hold nothing a customer may not read. It is cleared\n"
+"                                when the endpoint URL or the backend type changes. A Live Chat channel whose AI\n"
+"                                assistant uses a connection that is not safe shows a warning."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -1167,7 +1240,14 @@ msgstr ""
 #. module: im_livechat_ai
 #: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_channel__ai_handoff_keywords
 msgid ""
-"Optional, empty by default: the AI backend decides when the visitor wants a human (it ends its reply with [[handoff]], n8n answers \"handoff\": true). Comma-separated words or phrases checked before the backend is called: when a visitor message contains one of them, the AI sends the handoff message at once without calling the backend, waits for an operator and notifies the operators. Chinese entries match anywhere in the message; English entries match whole words or phrases only, case-insensitive. Example: human agent,talk to a human."
+"Optional, empty by default: the AI backend decides when the visitor wants a "
+"human (it ends its reply with [[handoff]], n8n answers \"handoff\": true). "
+"Comma-separated words or phrases checked before the backend is called: when "
+"a visitor message contains one of them, the AI sends the handoff message at "
+"once without calling the backend, waits for an operator and notifies the "
+"operators. Chinese entries match anywhere in the message; English entries "
+"match whole words or phrases only, case-insensitive. Example: human "
+"agent,talk to a human."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -1176,9 +1256,15 @@ msgid "Optional. Leave empty to keep the current secret"
 msgstr ""
 
 #. module: im_livechat_ai
-#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_assistant__system_prompt
 #: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_assistant_form
 msgid "Optional. Leave empty to let the backend decide the role."
+msgstr ""
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_assistant__system_prompt
+msgid ""
+"Optional. Leave empty to let the backend decide the role. Not sent to a "
+"woowtechbot / MausBot connection: the bot answers from its own instructions."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -1506,6 +1592,12 @@ msgstr ""
 #. module: im_livechat_ai
 #. odoo-python
 #: code:addons/im_livechat_ai/models/ai_connection.py:0
+msgid "Set the API key: the bak_… key of the bot's Bot API."
+msgstr ""
+
+#. module: im_livechat_ai
+#. odoo-python
+#: code:addons/im_livechat_ai/models/ai_connection.py:0
 msgid "Set the LiteLLM model name first."
 msgstr ""
 
@@ -1604,6 +1696,11 @@ msgid "System Prompt"
 msgstr ""
 
 #. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_im_livechat_ai_assistant__prompt_not_sent
+msgid "System Prompt Not Sent"
+msgstr ""
+
+#. module: im_livechat_ai
 #: model_terms:ir.ui.view,arch_db:im_livechat_ai.im_livechat_channel_view_form_inherit_ai
 msgid ""
 "System administrators set up the AI assistants and their AI connections in\n"
@@ -1652,6 +1749,28 @@ msgid ""
 "The AI assistant that answers the visitors: one of the assistants a system "
 "administrator made available in Live Chat (Live Chat > Configuration > AI "
 "Assistants)."
+msgstr ""
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_discuss_channel__ai_bot_thread_key
+msgid ""
+"The AI connection and bot address the thread belongs to: with another "
+"connection or address the next message starts a new thread."
+msgstr ""
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_assistant__prompt_not_sent
+msgid ""
+"The AI connection is a woowtechbot / MausBot bot (Bot API): the system "
+"prompt is not sent."
+msgstr ""
+
+#. module: im_livechat_ai
+#: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_assistant_form
+msgid ""
+"The AI connection of this AI assistant is a woowtechbot / MausBot bot: the system\n"
+"                                    prompt is not sent. Write the role and the rules of the answers in the bot's own\n"
+"                                    instructions."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -1706,6 +1825,14 @@ msgstr ""
 #. module: im_livechat_ai
 #: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_job__reply_message_id
 msgid "The AI reply (or error message) posted for this job"
+msgstr ""
+
+#. module: im_livechat_ai
+#. odoo-python
+#: code:addons/im_livechat_ai/models/ai_connection.py:0
+msgid ""
+"The Bot API is off for this bot, or the AI the bot uses cannot take Bot API "
+"calls (HTTP %s). Check the Bot API section of the bot's settings."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -1810,6 +1937,14 @@ msgstr ""
 #. module: im_livechat_ai
 #. odoo-python
 #: code:addons/im_livechat_ai/models/ai_connection.py:0
+msgid ""
+"The bot's server refused the key (HTTP %s). Make a new key in the Bot API "
+"section of the bot's settings and enter it here."
+msgstr ""
+
+#. module: im_livechat_ai
+#. odoo-python
+#: code:addons/im_livechat_ai/models/ai_connection.py:0
 msgid "The connection is archived."
 msgstr ""
 
@@ -1818,6 +1953,14 @@ msgstr ""
 msgid ""
 "The conversation was told once that the AI cannot answer right now; cleared "
 "when the AI answers again."
+msgstr ""
+
+#. module: im_livechat_ai
+#. odoo-python
+#: code:addons/im_livechat_ai/models/ai_connection.py:0
+msgid ""
+"The endpoint URL is not a Bot API address: copy it from the Bot API section "
+"of the bot's settings (it ends with /hooks/api/bots/<bot id>/messages)."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -1894,6 +2037,13 @@ msgid ""
 msgstr ""
 
 #. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_discuss_channel__ai_bot_thread
+msgid ""
+"The thread in which the bot of a woowtechbot / MausBot connection keeps this"
+" conversation."
+msgstr ""
+
+#. module: im_livechat_ai
 #. odoo-python
 #: code:addons/im_livechat_ai/models/ai_connection.py:0
 msgid "The timeout must be between 10 and 300 seconds."
@@ -1959,9 +2109,9 @@ msgid ""
 "Time for one answer, retries included (10-300 seconds). Each call waits at "
 "most the time left for the backend, after at most 10 seconds to connect; a "
 "backend that keeps sending bytes slowly can take longer. New connections: 45"
-" seconds for LiteLLM, 120 seconds for n8n. Live Chat replies are not "
-"streamed: the visitor gets the whole answer, or the error message when the "
-"time is up. A timed-out call is never retried."
+" seconds for LiteLLM, 120 seconds for n8n and woowtechbot / MausBot. Live "
+"Chat replies are not streamed: the visitor gets the whole answer, or the "
+"error message when the time is up. A timed-out call is never retried."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -2175,6 +2325,11 @@ msgstr ""
 
 #. module: im_livechat_ai
 #: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_connection_form
+msgid "https://bot.example.com/hooks/api/bots/…/messages"
+msgstr ""
+
+#. module: im_livechat_ai
+#: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_connection_form
 msgid "https://litellm.example.com/v1 or https://n8n.example.com/webhook/…"
 msgstr ""
 
@@ -2294,6 +2449,12 @@ msgid "too many calls, or the quota is used up"
 msgstr ""
 
 #. module: im_livechat_ai
+#: model:ir.model.fields.selection,name:im_livechat_ai.selection__im_livechat_ai_connection__backend_type__bot_api
+#: model:ir.model.fields.selection,name:im_livechat_ai.selection__llm_api_log__backend_type__bot_api
+msgid "woowtechbot / MausBot (Bot API)"
+msgstr ""
+
+#. module: im_livechat_ai
 #: model:ir.module.module,shortdesc:base.module_im_livechat_ai
 msgid "Live Chat AI Integration"
 msgstr ""
@@ -2301,7 +2462,7 @@ msgstr ""
 #. module: im_livechat_ai
 #: model:ir.module.module,summary:base.module_im_livechat_ai
 msgid ""
-"Answer Live Chat visitors with an AI assistant (LiteLLM or n8n), configured in two layers: AI connections and AI assistants"
+"Answer Live Chat visitors with an AI assistant (LiteLLM, n8n or a woowtechbot / MausBot bot), configured in two layers: AI connections and AI assistants"
 msgstr ""
 
 #. module: im_livechat_ai
@@ -2314,8 +2475,10 @@ msgid ""
 "Answers Live Chat visitors with an AI assistant. Odoo records, forwards and\n"
 "manages the conversation; the backend does everything else (persona, tools\n"
 "such as product lookup, moderation, permissions). Backends: LiteLLM (OpenAI\n"
-"compatible /v1/chat/completions, Bearer key) or an n8n webhook (HMAC-SHA256\n"
-"signed requests, the secret is never sent). Nothing else.\n"
+"compatible /v1/chat/completions, Bearer key), an n8n webhook (HMAC-SHA256\n"
+"signed requests, the secret is never sent) or one bot of a woowtechbot /\n"
+"MausBot server through its Bot API (Bearer key; the bot keeps the\n"
+"conversation and answers from its own instructions). Nothing else.\n"
 "\n"
 "Two layers, aligned with Discuss AI and Project AI:\n"
 "---------------------------------------------------\n"
@@ -2364,6 +2527,11 @@ msgid ""
 "  answer is removed, and so is a template line such as [Response] at its\n"
 "  end; a file the model cannot read is sent again as a link and the\n"
 "  conversation remembers it (contract v1.4)\n"
+"* woowtechbot / MausBot (Bot API): one connection is one bot; the bot keeps\n"
+"  each conversation in a thread of its own, so Odoo sends only what the bot\n"
+"  was not given yet; the assistant's system prompt and the content of files\n"
+"  are not sent; a thread the bot no longer knows is started again with the\n"
+"  earlier messages (contract v1.5)\n"
 "* AI disclosure: robot avatar on the AI bot and an AI welcome message\n"
 "* Call logs (one per request, kept 30 days) and monthly usage, system\n"
 "  administrators only; content is stored only while enabled on the\n"
@@ -2374,7 +2542,7 @@ msgid ""
 "-------------\n"
 "* Odoo 18.0+\n"
 "* im_livechat module\n"
-"* A LiteLLM server or an n8n instance\n"
+"* A LiteLLM server, an n8n instance or a woowtechbot / MausBot server\n"
 "\n"
 "Configuration:\n"
 "--------------\n"

@@ -1,5 +1,5 @@
 {
- "contract": "v1.4",
+ "contract": "v1.5",
  "about": "Request rules (CONTRACT.md 3.3, 3.6, 3.7, 3.14): vectors, the canned conversation and its earlier turn, speaker labels, the keys and types of the n8n body and the LiteLLM body, the ping, the current time, the file fallback, and the fixed values of each product (3.1).",
  "session": {
   "db_uuid": "0edfec80-6c1b-4f3e-9a52-7d1f00c0ffee",
@@ -49,6 +49,10 @@
   ],
   "n8n": {
    "reply": "好的"
+  },
+  "bot_api": {
+   "reply": "好的",
+   "thread": "t-1"
   },
   "models": {
    "object": "list",
@@ -326,6 +330,12 @@
     "runs": "run_count",
     "started": "started_at",
     "error": "error"
+   },
+   "bot_thread_fields": {
+    "thread": "woow_ai_bot_thread",
+    "key": "woow_ai_bot_thread_key",
+    "message": "woow_ai_bot_thread_message_id",
+    "reply": "woow_ai_bot_thread_reply_ids"
    }
   },
   "woow_ai_task": {
@@ -342,6 +352,12 @@
     "runs": "run_count",
     "started": "started_at",
     "error": "error"
+   },
+   "bot_thread_fields": {
+    "thread": "woow_project_ai_bot_thread",
+    "key": "woow_project_ai_bot_thread_key",
+    "message": "woow_project_ai_bot_thread_message_id",
+    "reply": "woow_project_ai_bot_thread_reply_ids"
    }
   },
   "im_livechat_ai": {
@@ -358,6 +374,12 @@
     "runs": "attempts",
     "started": "started_at",
     "error": "error"
+   },
+   "bot_thread_fields": {
+    "thread": "ai_bot_thread",
+    "key": "ai_bot_thread_key",
+    "message": "ai_bot_thread_message_id",
+    "reply": "ai_bot_thread_reply_ids"
    }
   }
  }

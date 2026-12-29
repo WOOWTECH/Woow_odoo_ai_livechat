@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from odoo import api, fields, models
 
-from ..tools.backend import BACKEND_N8N, BACKEND_OPENAI
+from ..tools.backend import BACKEND_BOT_API, BACKEND_N8N, BACKEND_OPENAI
 
 _logger = logging.getLogger(__name__)
 
@@ -80,6 +80,7 @@ class LLMApiLog(models.Model):
         selection=[
             (BACKEND_OPENAI, 'LiteLLM (OpenAI compatible)'),
             (BACKEND_N8N, 'n8n webhook'),
+            (BACKEND_BOT_API, 'woowtechbot / MausBot (Bot API)'),
         ],
         string='Backend',
         help='Backend type of the AI connection at the time of the call',

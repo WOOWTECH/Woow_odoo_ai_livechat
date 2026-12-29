@@ -730,6 +730,10 @@ class LivechatAiJob(models.Model):
         result = channel._generate_ai_reply(session, conversation, before_call=commit_step,
                                             trigger_message=self.message_id, job=self)
         self.write({'llm_calls': result['calls']})
+        if result.get('bot_thread'):
+            # Contract 3.15: the thread the bot answered in is committed now, before the checks and the post: a
+            # run of this job after a crash continues that thread instead of opening a second one.
+            commit_step()
         if result['left_out']:
             # Contract 3.7: a request without these files succeeded. The conversation remembers them, committed
             # now, before the post, so that a run of this job after a crash reads them too.
@@ -771,6 +775,8 @@ class LivechatAiJob(models.Model):
             posted = [channel._create_bot_message(self.env, session, text, assistant=result.get('assistant'))
                       for text in result['replies']]
             self._count_usage(result, ok=True)
+            # contract 3.15: the turn is answered, also when the bot wrote nothing but the handoff marker
+            session._ai_bot_thread_posted(result.get('bot_thread'), posted[0] if posted else None)
             self._process_backend_handoff(commit_step, posted, result['handoff_reason'])
             return
         elif result['skip']:
@@ -781,6 +787,8 @@ class LivechatAiJob(models.Model):
             posted = [channel._create_bot_message(self.env, session, text, assistant=result.get('assistant'))
                       for text in result['replies']]
             self._count_usage(result, ok=True)
+            # contract 3.15: the bot wrote this answer in its own thread; the next turn does not send it back
+            session._ai_bot_thread_posted(result.get('bot_thread'), posted[0])
             self._finish('done', False, reply_message=posted[0])
         else:
             self._give_up('the AI gave no answer', result=result,

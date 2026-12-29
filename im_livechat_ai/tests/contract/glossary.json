@@ -1,5 +1,5 @@
 {
- "contract": "v1.4",
+ "contract": "v1.5",
  "about": "zh_TW glossary (CONTRACT.md 3.11): exact msgids and their msgstr, labels by field and selection key (checked through fields_get in zh_TW), banned variants (checked against every msgstr) and banned msgids.",
  "msgids": {
   "AI Connection": "AI 連線",
@@ -9,6 +9,7 @@
   "Backend": "後端",
   "LiteLLM (OpenAI compatible)": "LiteLLM（OpenAI 相容）",
   "n8n webhook": "n8n webhook",
+  "woowtechbot / MausBot (Bot API)": "woowtechbot／MausBot（Bot API）",
   "Endpoint URL": "後端網址",
   "API Key": "API 金鑰",
   "Signing Secret": "簽章金鑰",
@@ -34,6 +35,7 @@
   "Ready to use.": "可以使用。",
   "Test Connection": "測試連線",
   "Connection OK (HTTP %s).": "連線正常（HTTP %s）。",
+  "Connection OK: the key is valid and the Bot API is on.": "連線正常：金鑰有效，Bot API 已開啟。",
   "System Prompt": "系統提示詞",
   "History Messages": "歷史訊息數",
   "Welcome Message": "歡迎訊息",
@@ -68,7 +70,8 @@
   "connection": {
    "backend_type": {
     "openai": "LiteLLM（OpenAI 相容）",
-    "n8n": "n8n webhook"
+    "n8n": "n8n webhook",
+    "bot_api": "woowtechbot／MausBot（Bot API）"
    },
    "document_mode": {
     "file": "把檔案送給模型",

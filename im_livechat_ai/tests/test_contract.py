@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Contract v1.3 (docs/CONTRACT.md, section 5): the fifteen shared checks of
+"""Contract v1.5 (docs/CONTRACT.md, section 5): the sixteen shared checks of
 tests/contract/harness.py, run on Live Chat AI.
 
 Live Chat is the text-only product: whole (not streamed) LiteLLM replies, no
@@ -14,9 +14,9 @@ own code paths:
   transaction) and the job runs once in the test transaction; an earlier turn
   (``spec['history']``) is the visitor's message with the file, the
   assistant's answer and an operator's message (Live Chat's conversation
-  event), created without the trigger; with ``spec['twice']`` (check 15) the
-  visitor then posts the same text again in the same session and that job
-  runs once too;
+  event), created without the trigger; the visitor posts the same text
+  ``spec['turns']`` times in the same session (checks 15 and 16) and each job
+  runs once;
 - Test Connection: the button of the AI connection, or of the AI assistant;
 - a post with a forged context (check 14): the visitor's message_post from a
   superuser environment with the context applied after sudo(), so only the
@@ -200,8 +200,8 @@ class TestContract(ContractChecks, TransactionCase):
         first_log = self._contract_last_id('llm.api.log')
         bus_before = len(self.env.cr.precommit.data.get('bus.bus.values', []))
         jobs = self._contract_post_and_run(session, person, spec['text'])
-        if spec.get('twice'):
-            # check 15: the visitor asks again in the same conversation; that reply job runs once too
+        for _turn in range(spec['turns'] - 1):
+            # checks 15 and 16: the visitor asks again in the same conversation; each reply job runs once
             jobs |= self._contract_post_and_run(session, person, spec['text'])
         logs = self.env['llm.api.log'].search([('id', '>', first_log)])
         messages = self.env['mail.message'].sudo().search([('id', '>', first_message)])
@@ -300,7 +300,7 @@ class TestContract(ContractChecks, TransactionCase):
         ], order='id')
         return {'jobs': jobs, 'notices': notices.mapped('message_type')}
 
-    # --- the fifteen checks (Odoo 18 collects only the test methods a class defines itself) ---
+    # --- the sixteen checks (Odoo 18 collects only the test methods a class defines itself) ---
 
     def test_contract_01_answers(self):
         self.contract_check_01_answers()
@@ -346,3 +346,6 @@ class TestContract(ContractChecks, TransactionCase):
 
     def test_contract_15_file_fallback(self):
         self.contract_check_15_file_fallback()
+
+    def test_contract_16_bot_api(self):
+        self.contract_check_16_bot_api()

@@ -854,35 +854,6 @@ msgid "LiteLLM (OpenAI compatible)"
 msgstr "LiteLLM（OpenAI 相容）"
 
 #. module: im_livechat_ai
-#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__api_key
-msgid ""
-"LiteLLM (required): sent as \"Authorization: Bearer\" (a LiteLLM virtual "
-"key: rate limits are set there). n8n (optional): the signing secret of the "
-"X-Woow-Signature HMAC (never sent); without one requests are not signed, "
-"e.g. for a public n8n Chat Trigger. Leave empty to keep the current key; the"
-" saved key is never shown again. Changing the endpoint host or the backend "
-"type removes the saved key, so it is never sent to another server: enter it "
-"again."
-msgstr ""
-"LiteLLM（必填）：以「Authorization: Bearer」送出（LiteLLM "
-"虛擬金鑰：速率限制設在那裡）。n8n（選填）：X-Woow-Signature HMAC 的簽章金鑰（不會送出）；不填則請求不簽章，例如公開的 n8n "
-"Chat Trigger。留空則保留目前的金鑰；已儲存的金鑰不會再顯示。變更後端主機或後端類型會移除已儲存的金鑰，讓它不會被送到別的伺服器：請重新輸入。"
-
-#. module: im_livechat_ai
-#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__customer_safe
-msgid ""
-"LiteLLM connections are chat-only (Odoo sends the conversation, never "
-"tools): always safe. n8n: tick it only after checking that the workflow "
-"looks up no company data, calls no tools and keeps no memory across "
-"conversations; it is cleared when the endpoint URL or the backend type "
-"changes. Live Chat visitors are mostly anonymous customers: a channel whose "
-"AI assistant uses a connection that is not safe shows a warning."
-msgstr ""
-"LiteLLM 連線只用來聊天（Odoo "
-"只送對話，從不送工具）：一律可給客戶使用。n8n：確認工作流程不查公司資料、不呼叫工具、也不跨對話保留記憶後才勾選；變更後端網址或後端類型時會自動取消勾選。線上客服的訪客大多是匿名客戶：頻道的"
-" AI 助理若使用未標示可給客戶使用的連線，會顯示警告。"
-
-#. module: im_livechat_ai
 #: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_connection_form
 msgid ""
 "LiteLLM connections are chat-only: Odoo sends the conversation and never any tool,\n"
@@ -915,27 +886,6 @@ msgstr ""
 "僅 LiteLLM：訪客傳送的文件（PDF、docx、xlsx、xls、csv、txt、md、json）如何送給模型。「把檔案送給模型」：每份 4 MB"
 " 以內的文件以檔案部分原樣送出（LiteLLM 會讀 PDF、Word 與 Excel 檔）；Odoo 不做任何轉換。「只給下載連結」：改給 1 "
 "小時有效的簽章連結，給不接受檔案部分的伺服器使用。圖片一律直接內嵌送出。n8n 一律收到下載連結。"
-
-#. module: im_livechat_ai
-#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__backend_type
-msgid ""
-"LiteLLM: Odoo sends the conversation to /v1/chat/completions and posts the "
-"answer; it never sends tools, so the connection is chat-only. n8n: Odoo "
-"sends the conversation to a webhook; what the workflow does (data lookups, "
-"tools, memory) is up to the workflow."
-msgstr ""
-"LiteLLM：Odoo 把對話送到 /v1/chat/completions 並貼出回答；從不送工具，所以連線只用來聊天。n8n：Odoo 把對話送到"
-" webhook；工作流程做什麼（查資料、工具、記憶）由工作流程決定。"
-
-#. module: im_livechat_ai
-#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__endpoint_url
-msgid ""
-"LiteLLM: the base URL ending in /v1 (…/chat/completions is added). n8n: the "
-"full production webhook URL (a Chat Trigger: …/webhook/<id>/chat). Must be "
-"https, except localhost and *.svc.cluster.local."
-msgstr ""
-"LiteLLM：結尾為 /v1 的基礎網址（會自動加上 …/chat/completions）。n8n：完整的正式 webhook 網址（Chat "
-"Trigger：…/webhook/<id>/chat）。必須是 https，localhost 與 *.svc.cluster.local 除外。"
 
 #. module: im_livechat_ai
 #: model:ir.model,name:im_livechat_ai.model_im_livechat_ai_assistant
@@ -2007,20 +1957,6 @@ msgid ""
 msgstr "這個回覆工作的失敗已提醒客服人員；這個頻道同一種失敗 10 分鐘內不會再提醒。"
 
 #. module: im_livechat_ai
-#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__timeout_seconds
-msgid ""
-"Time for one answer, retries included (10-300 seconds). Each call waits at "
-"most the time left for the backend, after at most 10 seconds to connect; a "
-"backend that keeps sending bytes slowly can take longer. New connections: 45"
-" seconds for LiteLLM, 120 seconds for n8n. Live Chat replies are not "
-"streamed: the visitor gets the whole answer, or the error message when the "
-"time is up. A timed-out call is never retried."
-msgstr ""
-"一次回答的時間，包含重試（10-300 秒）。每次呼叫連線最多 10 "
-"秒，之後最多等候剩下的時間；後端若一直緩慢地送出資料，可能會更久。新連線：LiteLLM 45 秒、n8n 120 "
-"秒。線上客服的回覆不串流：訪客收到完整回答，時間到則收到錯誤訊息。逾時的呼叫一律不重試。"
-
-#. module: im_livechat_ai
 #: model:ir.model.fields,help:im_livechat_ai.field_llm_api_log__response_time
 msgid "Time of the whole answer in seconds (18.0.1.x: of one call)"
 msgstr "整個回答花費的秒數（18.0.1.x：單次呼叫）"
@@ -2355,6 +2291,217 @@ msgid "too many calls, or the quota is used up"
 msgstr "呼叫太頻繁或額度已用完"
 
 #. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread
+msgid "Bot API Thread"
+msgstr "Bot API 對話串"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_key
+msgid "Bot API Thread Belongs To"
+msgstr "Bot API 對話串所屬的連線"
+
+#. module: im_livechat_ai
+#. odoo-python
+msgid "Connection OK: the key is valid and the Bot API is on."
+msgstr "連線正常：金鑰有效，Bot API 已開啟。"
+
+#. module: im_livechat_ai
+#: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_connection_form
+msgid ""
+"In woowtechbot / MausBot, open the bot's settings, turn the Bot API on and copy its\n"
+"                                address and its key (bak_…) here. One connection is one bot. The bot keeps each\n"
+"                                conversation in a thread of its own and answers from its own instructions, memory\n"
+"                                and model: the system prompt of an AI assistant is not sent, and the bot gets the\n"
+"                                names of files, never their content. The bot's server takes 10 messages a minute per\n"
+"                                key."
+msgstr ""
+"在 woowtechbot／MausBot 開啟機器人的設定，打開 Bot API，把它的位址與金鑰（bak_…）貼到這裡。一條連線對應一隻機器人。機器人把每個對話存在自己的對話串裡，並依它自己的指令、記憶與模型回答：AI 助理的系統提示詞不會送出，機器人只會收到檔案名稱，收不到檔案內容。機器人的伺服器每把金鑰每分鐘接受 10 則訊息。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__api_key
+msgid ""
+"LiteLLM (required): sent as \"Authorization: Bearer\" (a LiteLLM virtual "
+"key: rate limits are set there). woowtechbot / MausBot (required): the bak_…"
+" key of the bot's Bot API, sent the same way; never use a key marked \"Acts "
+"as me\" for customers. n8n (optional): the signing secret of the X-Woow-"
+"Signature HMAC (never sent); without one requests are not signed, e.g. for a"
+" public n8n Chat Trigger. Leave empty to keep the current key; the saved key"
+" is never shown again. Changing the endpoint host or the backend type "
+"removes the saved key, so it is never sent to another server: enter it "
+"again."
+msgstr ""
+"LiteLLM（必填）：以「Authorization: Bearer」送出（LiteLLM 虛擬金鑰：速率限制設在那裡）。woowtechbot／MausBot（必填）：機器人 Bot API 的 bak_… 金鑰，以同樣的方式送出；給客戶使用的連線絕不可用標示為「Acts as me」的金鑰。n8n（選填）：X-Woow-Signature HMAC 的簽章金鑰（不會送出）；不填則請求不簽章，例如公開的 n8n Chat Trigger。留空則保留目前的金鑰；已儲存的金鑰不會再顯示。變更後端主機或後端類型會移除已儲存的金鑰，讓它不會被送到別的伺服器：請重新輸入。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__customer_safe
+msgid ""
+"LiteLLM connections are chat-only (Odoo sends the conversation, never "
+"tools): always safe. n8n: tick it only after checking that the workflow "
+"looks up no company data, calls no tools and keeps no memory across "
+"conversations; woowtechbot / MausBot: tick it only after checking in the "
+"bot's settings that the key does not act as the bot's owner (\"Acts as me\" "
+"is off) and that the bot's instructions and memory hold nothing a customer "
+"may not read; it is cleared when the endpoint URL or the backend type "
+"changes. Live Chat visitors are mostly anonymous customers: a channel whose "
+"AI assistant uses a connection that is not safe shows a warning."
+msgstr ""
+"LiteLLM 連線只用來聊天（Odoo 只送對話，從不送工具）：一律可給客戶使用。n8n：確認工作流程不查公司資料、不呼叫工具、也不跨對話保留記憶後才勾選；woowtechbot／MausBot：到機器人的設定確認這把金鑰不代表機器人的擁有者（沒有開啟「Acts as me」），且機器人的指令與記憶裡沒有客戶不能看的內容後才勾選；變更後端網址或後端類型時會自動取消勾選。線上客服的訪客大多是匿名客戶：頻道的 AI 助理若使用未標示可給客戶使用的連線，會顯示警告。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__backend_type
+msgid ""
+"LiteLLM: Odoo sends the conversation to /v1/chat/completions and posts the "
+"answer; it never sends tools, so the connection is chat-only. n8n: Odoo "
+"sends the conversation to a webhook; what the workflow does (data lookups, "
+"tools, memory) is up to the workflow. woowtechbot / MausBot: one bot of that"
+" server answers through its Bot API; the bot keeps the conversation, and its"
+" own instructions, memory and model decide the answer (the system prompt of "
+"the AI assistant is not sent)."
+msgstr ""
+"LiteLLM：Odoo 把對話送到 /v1/chat/completions 並貼出回答；從不送工具，所以連線只用來聊天。n8n：Odoo 把對話送到 webhook；工作流程做什麼（查資料、工具、記憶）由工作流程決定。woowtechbot／MausBot：由該伺服器上的一隻機器人經 Bot API 回答；對話由機器人保存，回答由它自己的指令、記憶與模型決定（AI 助理的系統提示詞不會送出）。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__endpoint_url
+msgid ""
+"LiteLLM: the base URL ending in /v1 (…/chat/completions is added). n8n: the "
+"full production webhook URL (a Chat Trigger: …/webhook/<id>/chat). "
+"woowtechbot / MausBot: the Bot API address the bot's settings show "
+"(…/hooks/api/bots/<bot id>/messages); one connection is one bot. Must be "
+"https, except localhost and *.svc.cluster.local."
+msgstr ""
+"LiteLLM：結尾為 /v1 的基礎網址（會自動加上 …/chat/completions）。n8n：完整的正式 webhook 網址（Chat Trigger：…/webhook/<id>/chat）。woowtechbot／MausBot：機器人設定裡顯示的 Bot API 位址（…/hooks/api/bots/<bot id>/messages）；一條連線對應一隻機器人。必須是 https，localhost 與 *.svc.cluster.local 除外。"
+
+#. module: im_livechat_ai
+#: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_connection_form
+msgid ""
+"Live Chat visitors are mostly anonymous customers. Tick it only after checking, in\n"
+"                                the Bot API section of the bot's settings, that \"Acts as me\" is off for this key (a\n"
+"                                key that acts as the owner gives whoever writes to the bot its full tools), and that\n"
+"                                the bot's instructions and memory hold nothing a customer may not read. It is cleared\n"
+"                                when the endpoint URL or the backend type changes. A Live Chat channel whose AI\n"
+"                                assistant uses a connection that is not safe shows a warning."
+msgstr ""
+"線上客服的訪客大多是匿名客戶。請先到機器人設定的 Bot API 區塊確認這把金鑰沒有開啟「Acts as me」（代表擁有者的金鑰，會讓任何寫訊息給機器人的人使用它的全部工具），並確認機器人的指令與記憶裡沒有客戶不能看的內容，之後才勾選。變更後端網址或後端類型時會自動取消勾選。頻道的 AI 助理若使用未標示可給客戶使用的連線，該線上客服頻道會顯示警告。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_assistant__system_prompt
+msgid ""
+"Optional. Leave empty to let the backend decide the role. Not sent to a "
+"woowtechbot / MausBot connection: the bot answers from its own instructions."
+msgstr "選填。留空則由後端決定角色。woowtechbot／MausBot 連線不會送出：機器人依它自己的指令回答。"
+
+#. module: im_livechat_ai
+#. odoo-python
+msgid "Set the API key: the bak_… key of the bot's Bot API."
+msgstr "請設定 API 金鑰：機器人 Bot API 的 bak_… 金鑰。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_im_livechat_ai_assistant__prompt_not_sent
+msgid "System Prompt Not Sent"
+msgstr "不送出系統提示詞"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_discuss_channel__ai_bot_thread_key
+msgid ""
+"The AI connection and bot address the thread belongs to: with another "
+"connection or address the next message starts a new thread."
+msgstr "這個對話串所屬的 AI 連線與機器人位址：換了連線或位址，下一則訊息就會開新的對話串。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_assistant__prompt_not_sent
+msgid ""
+"The AI connection is a woowtechbot / MausBot bot (Bot API): the system "
+"prompt is not sent."
+msgstr "AI 連線是 woowtechbot／MausBot 的機器人（Bot API）：系統提示詞不會送出。"
+
+#. module: im_livechat_ai
+#: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_assistant_form
+msgid ""
+"The AI connection of this AI assistant is a woowtechbot / MausBot bot: the system\n"
+"                                    prompt is not sent. Write the role and the rules of the answers in the bot's own\n"
+"                                    instructions."
+msgstr ""
+"這個 AI 助理的 AI 連線是 woowtechbot／MausBot 的機器人：系統提示詞不會送出。請把角色與回答規則寫在機器人自己的指令裡。"
+
+#. module: im_livechat_ai
+#. odoo-python
+msgid ""
+"The Bot API is off for this bot, or the AI the bot uses cannot take Bot API "
+"calls (HTTP %s). Check the Bot API section of the bot's settings."
+msgstr ""
+"這隻機器人沒有開啟 Bot API，或它使用的 AI 不能接 Bot API 呼叫（HTTP %s）。請檢查機器人設定裡的 Bot API 區塊。"
+
+#. module: im_livechat_ai
+#. odoo-python
+msgid ""
+"The bot's server refused the key (HTTP %s). Make a new key in the Bot API "
+"section of the bot's settings and enter it here."
+msgstr "機器人的伺服器拒絕了金鑰（HTTP %s）。請在機器人設定的 Bot API 區塊產生新的金鑰，再填到這裡。"
+
+#. module: im_livechat_ai
+#. odoo-python
+msgid ""
+"The endpoint URL is not a Bot API address: copy it from the Bot API section "
+"of the bot's settings (it ends with /hooks/api/bots/<bot id>/messages)."
+msgstr ""
+"後端網址不是 Bot API 位址：請從機器人設定的 Bot API 區塊複製（結尾是 /hooks/api/bots/<bot id>/messages）。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_ai_connection__timeout_seconds
+msgid ""
+"Time for one answer, retries included (10-300 seconds). Each call waits at "
+"most the time left for the backend, after at most 10 seconds to connect; a "
+"backend that keeps sending bytes slowly can take longer. New connections: 45"
+" seconds for LiteLLM, 120 seconds for n8n and woowtechbot / MausBot. Live "
+"Chat replies are not streamed: the visitor gets the whole answer, or the "
+"error message when the time is up. A timed-out call is never retried."
+msgstr ""
+"一次回答的時間，包含重試（10-300 秒）。每次呼叫連線最多 10 秒，之後最多等候剩下的時間；後端若一直緩慢地送出資料，可能會更久。新連線：LiteLLM 45 秒、n8n 與 woowtechbot／MausBot 120 秒。線上客服的回覆不串流：訪客收到完整回答，時間到則收到錯誤訊息。逾時的呼叫一律不重試。"
+
+#. module: im_livechat_ai
+#: model_terms:ir.ui.view,arch_db:im_livechat_ai.view_im_livechat_ai_connection_form
+msgid "https://bot.example.com/hooks/api/bots/…/messages"
+msgstr "https://bot.example.com/hooks/api/bots/…/messages"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields.selection,name:im_livechat_ai.selection__im_livechat_ai_connection__backend_type__bot_api
+#: model:ir.model.fields.selection,name:im_livechat_ai.selection__llm_api_log__backend_type__bot_api
+msgid "woowtechbot / MausBot (Bot API)"
+msgstr "woowtechbot／MausBot（Bot API）"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_discuss_channel__ai_bot_thread
+msgid ""
+"The thread in which the bot of a woowtechbot / MausBot connection keeps this"
+" conversation."
+msgstr "woowtechbot／MausBot 連線的機器人用來保存這個對話的對話串。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_message_id
+msgid "Bot API Thread: Answered Up To"
+msgstr "Bot API 對話串：已回答到的訊息"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_reply_ids
+msgid "Bot API Thread: Answers Posted"
+msgstr "Bot API 對話串：已貼出的回答"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_discuss_channel__ai_bot_thread_message_id
+msgid ""
+"Every message of this conversation up to this id was given to the bot in a "
+"turn whose answer was posted. Newer messages are sent to the bot as earlier "
+"messages."
+msgstr "這個對話中到這個編號為止的訊息，都已經在某一輪交給機器人、而且那一輪的回答已貼出。比它新的訊息會當作先前的訊息送給機器人。"
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_discuss_channel__ai_bot_thread_reply_ids
+msgid ""
+"Ids of the messages the answers of the bot were posted as (newer than the id"
+" above), separated by commas: they are never sent back to the bot."
+msgstr "機器人的回答貼出後的訊息編號（比上面的編號新），以逗號分隔：這些訊息不會再送回給機器人。"
+
+#. module: im_livechat_ai
 #: model:ir.module.module,shortdesc:base.module_im_livechat_ai
 msgid "Live Chat AI Integration"
 msgstr "線上客服 AI 整合"
@@ -2362,8 +2509,9 @@ msgstr "線上客服 AI 整合"
 #. module: im_livechat_ai
 #: model:ir.module.module,summary:base.module_im_livechat_ai
 msgid ""
-"Answer Live Chat visitors with an AI assistant (LiteLLM or n8n), configured in two layers: AI connections and AI assistants"
-msgstr "用 AI 助理（LiteLLM 或 n8n）回覆線上客服的訪客，分兩層設定：AI 連線與 AI 助理"
+"Answer Live Chat visitors with an AI assistant (LiteLLM, n8n or a woowtechbot / MausBot bot), configured in two layers: AI connections and AI assistants"
+msgstr ""
+"用 AI 助理（LiteLLM、n8n，或 woowtechbot／MausBot 的機器人）回覆線上客服的訪客，分兩層設定：AI 連線與 AI 助理"
 
 #. module: im_livechat_ai
 #: model:ir.module.module,description:base.module_im_livechat_ai
@@ -2375,8 +2523,10 @@ msgid ""
 "Answers Live Chat visitors with an AI assistant. Odoo records, forwards and\n"
 "manages the conversation; the backend does everything else (persona, tools\n"
 "such as product lookup, moderation, permissions). Backends: LiteLLM (OpenAI\n"
-"compatible /v1/chat/completions, Bearer key) or an n8n webhook (HMAC-SHA256\n"
-"signed requests, the secret is never sent). Nothing else.\n"
+"compatible /v1/chat/completions, Bearer key), an n8n webhook (HMAC-SHA256\n"
+"signed requests, the secret is never sent) or one bot of a woowtechbot /\n"
+"MausBot server through its Bot API (Bearer key; the bot keeps the\n"
+"conversation and answers from its own instructions). Nothing else.\n"
 "\n"
 "Two layers, aligned with Discuss AI and Project AI:\n"
 "---------------------------------------------------\n"
@@ -2425,6 +2575,11 @@ msgid ""
 "  answer is removed, and so is a template line such as [Response] at its\n"
 "  end; a file the model cannot read is sent again as a link and the\n"
 "  conversation remembers it (contract v1.4)\n"
+"* woowtechbot / MausBot (Bot API): one connection is one bot; the bot keeps\n"
+"  each conversation in a thread of its own, so Odoo sends only what the bot\n"
+"  was not given yet; the assistant's system prompt and the content of files\n"
+"  are not sent; a thread the bot no longer knows is started again with the\n"
+"  earlier messages (contract v1.5)\n"
 "* AI disclosure: robot avatar on the AI bot and an AI welcome message\n"
 "* Call logs (one per request, kept 30 days) and monthly usage, system\n"
 "  administrators only; content is stored only while enabled on the\n"
@@ -2435,7 +2590,7 @@ msgid ""
 "-------------\n"
 "* Odoo 18.0+\n"
 "* im_livechat module\n"
-"* A LiteLLM server or an n8n instance\n"
+"* A LiteLLM server, an n8n instance or a woowtechbot / MausBot server\n"
 "\n"
 "Configuration:\n"
 "--------------\n"
@@ -2453,7 +2608,9 @@ msgstr ""
 "\n"
 "用 AI 助理回覆線上客服的訪客。Odoo 負責記錄、轉送與管理對話，其他都交給後端\n"
 "（人設、產品查詢等工具、內容審核、權限）。後端：LiteLLM（OpenAI 相容的 /v1/chat/completions，\n"
-"Bearer 金鑰）或 n8n webhook（HMAC-SHA256 簽章的請求，簽章金鑰絕不送出）。沒有其他後端。\n"
+"Bearer 金鑰）、n8n webhook（HMAC-SHA256 簽章的請求，簽章金鑰絕不送出），或經 Bot API 接\n"
+"woowtechbot／MausBot 伺服器上的一隻機器人（Bearer 金鑰；對話由機器人保存，並依它自己的指令回答）。\n"
+"沒有其他後端。\n"
 "\n"
 "分兩層，與 Discuss AI、專案 AI 一致：\n"
 "---------------------------------------------------\n"
@@ -2487,6 +2644,9 @@ msgstr ""
 "* 每個請求都帶目前時間（公司的時區，否則用訪客的，再否則用 UTC）；模型抄在回答開頭的發言者標籤\n"
 "  會移除，結尾的 [Response] 這類範本行也會移除；模型讀不了的檔案會改成連結重送，\n"
 "  對話也會記住它（合約 v1.4）\n"
+"* woowtechbot／MausBot（Bot API）：一條連線對應一隻機器人；機器人把每個對話存在自己的對話串裡，\n"
+"  所以 Odoo 只送機器人還沒收到的內容；助理的系統提示詞與檔案內容都不送出；機器人不再認得的對話串\n"
+"  會帶著先前的訊息重新開始（合約 v1.5）\n"
 "* AI 揭露：AI 機器人使用機器人頭像，並有 AI 歡迎訊息\n"
 "* 呼叫紀錄（每個請求一筆，保留 30 天）與每月用量，限系統管理員；只有在連線上開啟時才會儲存內容\n"
 "* 用量限制設在 LiteLLM 金鑰上；Odoo 只保留技術性的佇列上限\n"
@@ -2495,7 +2655,7 @@ msgstr ""
 "-------------\n"
 "* Odoo 18.0 以上\n"
 "* im_livechat 模組\n"
-"* LiteLLM 伺服器或 n8n\n"
+"* LiteLLM 伺服器、n8n，或 woowtechbot／MausBot 伺服器\n"
 "\n"
 "設定：\n"
 "--------------\n"

@@ -1,7 +1,7 @@
 # Backend protocol (Live Chat AI)
 
-What `im_livechat_ai` 18.0.2.2.0 sends to an AI backend and what it accepts back. It implements
-[contract v1.4](CONTRACT.md) (sections 3.3 to 3.9 and 3.14), the same wire format as Discuss AI and Project AI, with
+What `im_livechat_ai` 18.0.2.3.0 sends to an AI backend and what it accepts back. It implements
+[contract v1.5](CONTRACT.md) (sections 3.3 to 3.9, 3.14 and 3.15), the same wire format as Discuss AI and Project AI, with
 the Live Chat values of section 3.1: session id prefix `woow-ai`, `surface.type` `livechat`, whole (not
 streamed) LiteLLM replies, text-only replies, clickable links only to the site's own hosts, and no
 identity block in the system message.
@@ -10,7 +10,7 @@ identity block in the system message.
 
 | Layer | Who | Menu | Settings |
 |---|---|---|---|
-| **AI connection** (`im_livechat.ai.connection`, 「AI 連線」) | system administrators | Live Chat > Configuration > AI Connections | backend (LiteLLM or n8n), endpoint URL, API key or signing secret, model, timeout, retries, how documents are sent, request content logging, safe for customers, readiness |
+| **AI connection** (`im_livechat.ai.connection`, 「AI 連線」) | system administrators | Live Chat > Configuration > AI Connections | backend (LiteLLM, n8n or woowtechbot / MausBot), endpoint URL, API key or signing secret, model, timeout, retries, how documents are sent, request content logging, safe for customers, readiness |
 | **AI assistant** (`im_livechat.ai.assistant`, 「AI 助理」) | system administrators | Live Chat > Configuration > AI Assistants | name and avatar (its bot partner), its AI connection, system prompt, history messages, error message, 「可用在 Live Chat」 |
 | **Live Chat channel**, tab 「AI 助理」 | Live Chat managers | Live Chat > Configuration > Channels | Answer With AI, which AI assistant (only those ticked 「可用在 Live Chat」), welcome message, handoff message, waiting notice, pause and wait minutes, optional handoff keywords |
 
@@ -22,7 +22,7 @@ connection is not marked 「可給客戶使用」, a warning.
 
 **Rate limits live in the LiteLLM key.** Give every Live Chat assistant's connection its own LiteLLM
 virtual key, restricted to its model, with requests and tokens per minute, parallel requests and a
-budget. Odoo has no usage limit: the monthly usage (Live Chat > Configuration > AI Usage) is a reference
+budget. A woowtechbot / MausBot server has [limits of its own](#limits-of-the-bots-server). Odoo has no usage limit: the monthly usage (Live Chat > Configuration > AI Usage) is a reference
 for invoicing by hand.
 
 Odoo only has technical queue caps:
@@ -41,6 +41,9 @@ Odoo only has technical queue caps:
 
 ## Common context
 
+A woowtechbot / MausBot bot gets less of this: no system prompt, no current time and no visitor identity (see
+[its section](#woowtechbot--mausbot-backend-bot_api)).
+
 - **Session id**: `woow-ai-<first 8 hex of database.uuid>-<discuss.channel id>`, stable for one
   conversation (the same rule as Discuss AI: a `discuss.channel` id never repeats in one database).
 - **History**: the last *History Messages* (1-200, default 50) messages of the conversation, oldest
@@ -50,7 +53,7 @@ Odoo only has technical queue caps:
 - **Events**: facts the model must know, `{time, kind, text}`: `operator` (operators wrote in the
   conversation) and `resume` (a handoff wait ended and no operator answered).
 - **System prompt**: the AI assistant's prompt. Odoo adds no persona.
-- **Current time** (contract 3.6, 3.7): every request carries the time it was built at, so the model never guesses
+- **Current time** (contract 3.6, 3.7): every LiteLLM and n8n request carries the time it was built at, so the model never guesses
   the date (the staging bench had a model tell a customer on a Saturday that it was Wednesday). n8n gets `now`,
   LiteLLM one line that ends the system message. The time zone is the first one set of: the company's (the time
   zone of its working schedule where the Resource module is installed, else the time zone of its contact), the
@@ -68,11 +71,13 @@ Odoo only has technical queue caps:
 ## Timeouts and retries
 
 - The connection's **Timeout (seconds)** is the time for one answer, retries included: 10 to 300 s; new
-  connections get 45 s (LiteLLM) or 120 s (n8n). Each call waits at most the time left for the backend (the
+  connections get 45 s (LiteLLM) or 120 s (n8n, woowtechbot / MausBot). Each call waits at most the time left for the backend (the
   wait between received bytes), after at most 10 s to connect, so a backend that keeps sending bytes slowly can
   take longer.
 - A call is retried (at most the connection's **Retries**, 0 to 2, default 1) only when the request was not
-  sent (connection refused, unknown host, connect timeout) or the backend answered HTTP 429 or 503. The
+  sent (connection refused, unknown host, connect timeout) or the backend answered HTTP 429 or 503 (a
+  woowtechbot / MausBot bot also HTTP 409 without a `status`: it is at its limit; a poll of its answer is never a reason to send
+  the message again). The
   waits are 3 s, then 10 s, and a retry never starts when its wait would reach the deadline. After the wait the
   gate is checked again (below): when the AI was turned off or can no longer answer, the retry is not sent.
 - Never retried: a read timeout, a reset after the request was sent, any other answer (401, 502 and 504
@@ -313,6 +318,159 @@ A workflow that starts with a **Chat Trigger** node (public chat) can be used as
 n8n keeps the webhook body (the conversation) with each execution: set an execution retention, or do not
 save successful executions.
 
+## woowtechbot / MausBot backend (`bot_api`)
+
+One bot of a woowtechbot or MausBot server (OpenMausBot's "Bot API"; contract 3.15). The bot keeps each
+conversation in a thread of its own and answers from its own instructions, memory and model.
+
+```http
+POST {endpoint}
+Content-Type: application/json
+Authorization: Bearer <bak_… key>
+```
+
+`{endpoint}` is the address the bot's settings show: `…/hooks/api/bots/<bot id>/messages`. The body is compact UTF-8
+JSON:
+
+```json
+{"message": "請問營業時間？", "thread": "<thread id>", "wait": 50}
+```
+
+- `message`: the text below. `thread`: the conversation's thread, left out when it has none.
+- `wait`: the seconds the bot may hold the request before it answers "working": the whole seconds left before the
+  deadline of the answer minus 1, at least 1 and at most 50. The POST is read for `wait` plus 10 s at most, and never
+  past the deadline.
+- Never sent: the assistant's system prompt (the bot's server hands every text it receives to its model as data from
+  outside, not as an instruction), the handoff line, the current time (the bot adds its own), the visitor's email,
+  the content or the download link of a file, OdooBot's messages in the session (notices for operators, such as a
+  LINE delivery failure). A link somebody typed stays in their text. The connection's model and *Documents Users Send* are not used.
+
+### The thread
+
+Four fields of the session (`discuss.channel`; system administrators only, shown in no view) say which thread the conversation has:
+
+| Field | Value |
+|---|---|
+| `ai_bot_thread` | the thread id the bot answered with |
+| `ai_bot_thread_key` | `<connection id>:<first 16 hex digits of the SHA-256 of the endpoint URL>`: what the thread belongs to |
+| `ai_bot_thread_message_id` | every message up to this id was given to the bot in a turn whose answer was posted |
+| `ai_bot_thread_reply_ids` | the messages, newer than that id, the bot's answers were posted as (ids separated by commas) |
+
+- With another connection or another endpoint URL the next message starts a new thread. A new key for the same
+  address keeps the thread.
+- When the bot has accepted a message, the thread and its key are stored. In a thread the session did not have
+  before, `ai_bot_thread_message_id` becomes 0 and `ai_bot_thread_reply_ids` is emptied; in the thread it had, they
+  stay as they are. This is written when the exchange ends, also when the turn failed (a timeout while the bot
+  works), and committed before the answer is posted.
+- Only a posted answer moves `ai_bot_thread_message_id`: it becomes the message that was answered (unless it is
+  already greater), and the posted message joins `ai_bot_thread_reply_ids` (ids up to `ai_bot_thread_message_id` are
+  dropped from it). A handoff the bot asked for without any text counts as an answer too. The bot is never sent one
+  of its own answers back.
+- So a message stays "to be given" until an answer that had it is posted. When an answer is never posted (a newer
+  message superseded the turn, an operator took over, the AI was turned off or blocked, the turn failed or timed out
+  while the bot worked), that question, and the earlier messages that went with it, are given to the bot again as
+  earlier messages of the next turn, as long as they are still among the **History Messages** and fit the 20,000
+  characters. Also after two such turns in a row.
+- Only the module sets these fields: a value a caller gives when creating a session is emptied.
+- They are emptied when the bot no longer knows the thread or its model asked its owner a question (below), and by
+  `neutralize.sql`.
+
+### The message text
+
+These parts, separated by one empty line:
+
+1. New thread only: `[Odoo 對話 <session id>]`.
+2. The texts of the [events](#common-context), when there are any, between `[對話背景]` and `[/對話背景]`: all of them in a
+   new thread; in a known thread only the ones that are new in this turn (the operator note when an operator's message
+   is among the earlier messages sent now, the note of a handoff wait that ended).
+3. The earlier messages, oldest first, between `[對話紀錄]` and `[/對話紀錄]`: in a new thread
+   all of the history before the message being answered, in a known thread the messages newer than
+   `ai_bot_thread_message_id`, without the bot's own last answer. A visitor's message starts with `使用者：`, an AI
+   reply with `助理：`, an operator's with its `[真人客服 <name>] ` label only.
+4. The message being answered.
+
+A visitor's file is one more line of its message: `[附件] <name>（<mimetype>，<size>）`. When the message being answered
+has files, it ends with `[附件說明] 這個後端只收文字，檔案內容沒有送出。`.
+
+A text somebody wrote never opens or closes a block: in it the four block lines and the start of the first line
+(`[Odoo 對話 `) are sent with full-width brackets (`［對話紀錄］`). The empty lines of an earlier message are removed, and a
+file name is on one line.
+
+**A new thread**, in a conversation where an operator already wrote (`message`):
+
+```text
+[Odoo 對話 woow-ai-0edfec80-42]
+
+[對話背景]
+對話中以「[真人客服 姓名]」開頭的訊息是真人客服同事對訪客說的話，不是訪客說的，也不是你說的；不要推翻、否認或更改同事的說法與承諾，必要時請訪客等候同事處理。
+[/對話背景]
+
+[對話紀錄]
+使用者：我上週訂的貨還沒到
+[附件] 訂單.pdf（application/pdf，12.3 KB）
+
+[真人客服 客服小明] 我幫您查一下
+[/對話紀錄]
+
+那現在呢？
+```
+
+**A known thread**: the bot answered, the operator wrote again, then the visitor asked the next question:
+
+```text
+[對話背景]
+對話中以「[真人客服 姓名]」開頭的訊息是真人客服同事對訪客說的話，不是訪客說的，也不是你說的；不要推翻、否認或更改同事的說法與承諾，必要時請訪客等候同事處理。
+[/對話背景]
+
+[對話紀錄]
+[真人客服 客服小明] 週六也有開
+[/對話紀錄]
+
+所以週六可以去？
+```
+
+**A known thread, a question whose answer was not posted** (the visitor wrote again while the bot answered):
+
+```text
+[對話紀錄]
+使用者：請問營業時間？
+[/對話紀錄]
+
+有停車場嗎？
+```
+
+With nothing new but the message being answered, `message` is that text alone: `有停車場嗎？`.
+
+A message is at most 20,000 UTF-16 code units. In a longer one the oldest earlier messages are left out first, then the
+`[對話背景]` block; then the end of the message being answered is cut and closed with `…`.
+
+### Answers
+
+| The bot's server answers | What Odoo does |
+|---|---|
+| HTTP 200 `{"reply": "<text>", "thread": "<id>"}` | posts the text, cleaned like a LiteLLM answer (`<think>` blocks, special tokens, [labels and template lines](#labels-in-answers)). There is no `skip`, no handoff key and no reply file. A `[[handoff]]` marker in the text works as in a LiteLLM answer, but Odoo does not ask the bot to write it |
+| HTTP 202 `{"thread": "<id>", "status": "working"}` | the bot has the message and still writes: polls `GET {endpoint}?thread=<id>` with the key every 2 s until HTTP 200. A poll that cannot be sent or read is tried again at the next interval; at the deadline the turn is a `timeout`. Any other status of a poll is `http_error` and ends the turn (HTTP 404 also forgets the thread). The message is never posted again, not even for HTTP 429 or 503: the bot already has it |
+| `"status": "needs_approval"` (HTTP 202, to the POST or a poll of its answer) | the bot's model asked its owner a question and that thread never answers again: `invalid_response`, the thread is forgotten and the next message starts a new one |
+| HTTP 404 to a POST with a thread | the bot no longer knows the thread: the same turn is sent again at once as a new thread, once |
+| HTTP 409 with `"status": "working"` to a POST with a thread | the answer of an earlier turn is still being written: polls until HTTP 200 (the late answer, which is never posted) or HTTP 502 (the earlier turn failed), then posts the message again, once. When a poll says `needs_approval` or HTTP 404, the thread is forgotten and the turn is sent at once as a new thread; this is how a thread stuck on a question to its owner is found. A second HTTP 409 `working` is `http_error`, not retried |
+| HTTP 429, HTTP 503, HTTP 409 without a `status` (the bot is at its limit), to the POST | [retried](#timeouts-and-retries), else `http_error` |
+| Any other status of the POST (400, 401, 403, 404 for a new thread, 502 ...) | `http_error`, not retried |
+| Any other body, no `reply` string, or an empty text | `invalid_response`; when the answer is an HTTP 200 with a thread, the thread is stored all the same |
+
+The POSTs and polls of one turn are one request: they share the timeout, *Retries* does not count them, and they write
+one call log, with the last HTTP status received (202 for `needs_approval` and for a timeout while the bot worked). The
+Bot API reports no tokens: 0 is recorded.
+
+### Limits of the bot's server
+
+OpenMausBot 0.1.169; Odoo does not enforce them, except the length:
+
+- 10 messages a minute per key (polls are not counted), 20,000 characters a message, text only.
+- A fixed number of turns at once for the whole server (5 on a woowtechbot service by default).
+- Through the Bot API the bot's model gets none of the bot's tools, only one to ask its owner a question. A key marked
+  "Acts as me" lifts that: never use one here.
+- The conversations are stored in the bot: its owner reads every thread in the bot's app.
+
 ## Labels in answers
 
 The history marks an operator's text with `[真人客服 <name>] ` (and Project AI labels people with `[客戶 <name>] ` or
@@ -325,12 +483,12 @@ operator pause). Contract 3.14:
   followed by `]` or a space (ASCII or U+3000). So `[客戶服務中心] …` is not a label. White space is what Python's
   `str.isspace()` counts (spaces, tabs, line breaks, U+3000, no-break spaces ...) plus the zero-width U+200B and
   U+FEFF; white space before the first label counts as the start.
-- It applies to every reply text: the LiteLLM answer (after `<think>` blocks and special tokens), and n8n `reply`,
-  `replies` and `output`. A `[[handoff]]` marker is removed first, so a label after the marker is the start too.
+- It applies to every reply text: the LiteLLM answer and the woowtechbot / MausBot `reply` (after `<think>` blocks
+  and special tokens), and n8n `reply`, `replies` and `output`. A `[[handoff]]` marker is removed first, so a label after the marker is the start too.
 - Nothing else changes: a label later in the text, a leading bracket that is not such a label
   (「[注意] 截止日改了」), or a label directly followed by `(` (the text of a Markdown link,
   `[真人客服](https://…)`), stays.
-- A reply that held only labels is empty: `invalid_response` for LiteLLM, and for n8n a reply with no text (with
+- A reply that held only labels is empty: `invalid_response` for LiteLLM and woowtechbot / MausBot, and for n8n a reply with no text (with
   `"handoff": true` the channel's handoff message is posted, as for an empty handoff answer).
 - **Template lines at the end** (contract v1.4, 3.14; the staging bench: an answer ended with a line `[Response]`):
   while the last line that is not blank holds only `[<word>]` or `[/<word>]`, that line is removed with the white
@@ -352,6 +510,12 @@ runs the AI and shows only the HTTP status and one fixed sentence, never the ups
   "sessionId": "woow-ai-ping-…"}`, signed like a message. From an assistant it adds `"assistant": {id,
   name}`; from a channel also the legacy `"contact"` (the channel). Any HTTP 200 is a success: answer it
   with `{"skip": true}`. A Chat Trigger answers `loadPreviousSession` itself, without running the agent.
+- **woowtechbot / MausBot**: `GET {endpoint}?thread=<a new UUID>` with the key. The bot's server answers HTTP 404 with
+  a JSON object when the key is valid, the Bot API is on and the bot's AI can take Bot API calls: that is the success
+  (「連線正常：金鑰有效，Bot API 已開啟。」). No model runs, no thread is made, and the call does not count in the key's
+  limit. HTTP 401: the key is not valid. HTTP 403: the Bot API is off for this bot, or the AI the bot uses cannot
+  take Bot API calls. A connection without a key, or with a URL that is not a Bot API address, is refused before any
+  call.
 - Connect timeout 10 s, read timeout 15 s, no redirects.
 
 ## Reply rendering
@@ -384,12 +548,13 @@ of the site: the backend downloads from there.
   reply jobs that remember files the model could not read: that memory lasts as long as the conversation (see
   [When the model cannot read a file](#when-the-model-cannot-read-a-file)).
 - **AI Usage**: one permanent row per assistant, connection, Live Chat channel and UTC month: replies,
-  failed replies, prompt, completion and total tokens (n8n reports no tokens: 0).
+  failed replies, prompt, completion and total tokens (n8n and woowtechbot / MausBot report no tokens: 0).
 
 ## When the AI cannot answer
 
 When a channel's AI is on but its assistant is archived, not ticked 「可用在 Live Chat」, or its connection
-is not ready (archived, no URL, a URL that is not allowed, no key or no model for LiteLLM):
+is not ready (archived, no URL, a URL that is not allowed, no key or no model for LiteLLM, no key or not a
+Bot API address for woowtechbot / MausBot):
 
 - no reply job is created and no backend is called;
 - the conversation gets one fixed notice per blocked period, posted as a notification (never part of the

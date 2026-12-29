@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 {
     'name': 'Live Chat AI Integration',
-    'version': '18.0.2.2.1',
+    'version': '18.0.2.3.0',
     'category': 'Website/Live Chat',
-    'summary': 'Answer Live Chat visitors with an AI assistant (LiteLLM or n8n), configured in two layers: '
-               'AI connections and AI assistants',
+    'summary': 'Answer Live Chat visitors with an AI assistant (LiteLLM, n8n or a woowtechbot / MausBot bot), '
+               'configured in two layers: AI connections and AI assistants',
     'description': """
 Live Chat AI Integration
 =========================
@@ -12,8 +12,10 @@ Live Chat AI Integration
 Answers Live Chat visitors with an AI assistant. Odoo records, forwards and
 manages the conversation; the backend does everything else (persona, tools
 such as product lookup, moderation, permissions). Backends: LiteLLM (OpenAI
-compatible /v1/chat/completions, Bearer key) or an n8n webhook (HMAC-SHA256
-signed requests, the secret is never sent). Nothing else.
+compatible /v1/chat/completions, Bearer key), an n8n webhook (HMAC-SHA256
+signed requests, the secret is never sent) or one bot of a woowtechbot /
+MausBot server through its Bot API (Bearer key; the bot keeps the
+conversation and answers from its own instructions). Nothing else.
 
 Two layers, aligned with Discuss AI and Project AI:
 ---------------------------------------------------
@@ -62,6 +64,11 @@ Features:
   answer is removed, and so is a template line such as [Response] at its
   end; a file the model cannot read is sent again as a link and the
   conversation remembers it (contract v1.4)
+* woowtechbot / MausBot (Bot API): one connection is one bot; the bot keeps
+  each conversation in a thread of its own, so Odoo sends only what the bot
+  was not given yet; the assistant's system prompt and the content of files
+  are not sent; a thread the bot no longer knows is started again with the
+  earlier messages (contract v1.5)
 * AI disclosure: robot avatar on the AI bot and an AI welcome message
 * Call logs (one per request, kept 30 days) and monthly usage, system
   administrators only; content is stored only while enabled on the
@@ -72,7 +79,7 @@ Requirements:
 -------------
 * Odoo 18.0+
 * im_livechat module
-* A LiteLLM server or an n8n instance
+* A LiteLLM server, an n8n instance or a woowtechbot / MausBot server
 
 Configuration:
 --------------

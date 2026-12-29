@@ -48,6 +48,7 @@ from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 from odoo.tools import SQL, clean_context
 
 from ..tools.backend import (  # noqa: F401 - endpoint_url_allowed and n8n_signature_headers are re-exported
+    BACKEND_BOT_API,
     BACKEND_N8N,
     BACKEND_OPENAI,
     endpoint_url_allowed,
@@ -57,6 +58,7 @@ from ..tools.backend import (  # noqa: F401 - endpoint_url_allowed and n8n_signa
     n8n_signature_headers,
     request_not_sent,
 )
+from ..tools.bot_api import BotApiInvalid, bot_api_exchange, bot_api_message, bot_file_line, bot_thread_key
 from ..tools.markdown import markdown_to_html
 from .ai_assistant import DEFAULT_BOT_XMLID, bot_avatar
 from .ai_connection import (
@@ -67,8 +69,8 @@ from .ai_connection import (
     N8N_DEFAULT_TIMEOUT,
     TEST_TIMEOUT,
 )
-from .discuss_channel import (plan_file_parts, redact_base64, strip_handoff_marker, strip_speaker_labels,
-                              strip_template_lines)
+from .discuss_channel import (AUTHOR_BOT, AUTHOR_OPERATOR, AUTHOR_VISITOR, human_size, plan_file_parts,
+                              redact_base64, strip_handoff_marker, strip_speaker_labels, strip_template_lines)
 
 _logger = logging.getLogger(__name__)
 
@@ -84,7 +86,10 @@ MAX_REQUEST_TIMEOUT = MAX_TIMEOUT
 N8N_TEST_TIMEOUT = TEST_TIMEOUT
 LLM_MAX_RETRIES = MAX_MAX_RETRIES  # retries after the first call
 LLM_RETRY_BACKOFF = (3, 10)  # seconds before retry 1 and retry 2
-RETRY_STATUSES = (429, 503)  # the only HTTP answers that are retried (both backends)
+RETRY_STATUSES = (429, 503)  # the only HTTP answers that are retried (every backend)
+# A Bot API backend also answers HTTP 409 when the bot is at the limit of conversations it may run: retried the
+# same way (contract 3.15; the 409 of a busy thread is handled inside the exchange, tools/bot_api.py)
+BOT_API_RETRY_STATUSES = RETRY_STATUSES + (409,)
 N8N_RETRY_STATUSES = RETRY_STATUSES
 # HTTP answers to a LiteLLM request with file parts that start the file fallback (contract 3.7): the model, or the
 # route LiteLLM picked, could not read a file.
@@ -1040,7 +1045,7 @@ class ImLivechatChannel(models.Model):
         if not assistant or not connection:
             raise LLMNotConfigured('no AI assistant or AI connection')
         backend, url, token = channel._ai_connection()
-        if not url or (backend == BACKEND_OPENAI and not token):
+        if not url or (backend in (BACKEND_OPENAI, BACKEND_BOT_API) and not token):
             raise LLMNotConfigured('endpoint URL or API key missing')
         if not endpoint_url_allowed(url):
             raise LLMNotConfigured('endpoint URL not allowed (https only, http for local hosts)')
@@ -1056,6 +1061,14 @@ class ImLivechatChannel(models.Model):
                 'backend': backend, 'url': url, 'headers': headers, 'payload': payload,
                 'body': json_dumps(payload).encode(), 'token': token, 'timeout': timeout,
             }
+        if backend == BACKEND_BOT_API:
+            bot = channel._ai_bot_api_turn(session, connection, url, conversation, session_id, trigger_message)
+            # payload: what the call log shows; the exchange replaces it by the last body it sent
+            payload = {'message': bot['texts']['known' if bot['state']['thread'] else 'new']}
+            if bot['state']['thread']:
+                payload['thread'] = bot['state']['thread']
+            return {'backend': backend, 'url': url, 'headers': headers, 'payload': payload, 'body': None,
+                    'token': token, 'timeout': timeout, 'bot': bot}
         payload = {}
         model = (connection.model or '').strip()
         if model:
@@ -1205,14 +1218,125 @@ class ImLivechatChannel(models.Model):
 
     @staticmethod
     def _ai_should_retry(backend, error):
-        """Both backends: only a request that was not sent (the connection could
-        not be opened) and HTTP 429 / 503 (the backend refused before working);
-        never a read timeout, a reset after the request was sent or any other
-        answer, because the backend may already be working on it."""
+        """Every backend: only a request that was not sent (the connection could
+        not be opened) and HTTP 429 / 503 (the backend refused before working;
+        a Bot API backend also HTTP 409: the bot is at its limit); never a read
+        timeout, a reset after the request was sent or any other answer,
+        because the backend may already be working on it. An error of a Bot
+        API poll is never retried: the bot already has the message."""
+        if getattr(error, 'no_retry', False):
+            return False
         if isinstance(error, requests.HTTPError):
             response = error.response
-            return response is not None and response.status_code in RETRY_STATUSES
+            statuses = BOT_API_RETRY_STATUSES if backend == BACKEND_BOT_API else RETRY_STATUSES
+            return response is not None and response.status_code in statuses
         return request_not_sent(error)
+
+    # --- The Bot API backend (contract 3.15, tools/bot_api.py) ---
+
+    def _ai_bot_api_turn(self, session, connection, url, conversation, session_id, trigger_message=None):
+        """What one turn sends a woowtechbot / MausBot bot (reads the database; no HTTP).
+
+        The bot keeps the conversation in its own thread, so the turn carries
+        only what the bot was not given: the message being answered, and the
+        earlier messages of the history it has not seen or whose answer was
+        never posted (a visitor's message a newer one superseded, an
+        operator's words under their label, a text the AI posted without this
+        thread). OdooBot's messages are left out: they are notices for the
+        operators (a LINE delivery failure, an alert), not part of what the
+        visitor and the AI said.
+
+        The context block holds Live Chat's event notes, never the assistant's
+        system prompt, the handoff line or the time: all of them in a new
+        thread; in a known thread only the ones that are new in this turn (the
+        operator note when an operator's message is among the earlier messages
+        sent now, the note of a handoff wait that ended).
+
+        Returns:
+            dict: texts ({'known': the message for the stored thread, 'new':
+                the same turn as the first message of a new thread}), state
+                (see bot_api_exchange: the stored thread, or None), key (what a
+                thread of this connection belongs to), message_id (the id of
+                the message being answered)
+        """
+        self.ensure_one()
+        key = bot_thread_key(connection.id, url)
+        stored = session._ai_bot_thread_state(key)
+        history = conversation['history']
+        current = None
+        if trigger_message:
+            current = next((position for position, entry in enumerate(history)
+                            if entry['message_id'] == trigger_message.id and entry['kind'] == AUTHOR_VISITOR), None)
+        if current is None:
+            current = next((position for position in range(len(history) - 1, -1, -1)
+                            if history[position]['kind'] == AUTHOR_VISITOR), None)
+        before = history[:current or 0]
+        odoobot = self.env.ref('base.partner_root', raise_if_not_found=False)
+        notices = set()
+        if odoobot and before:
+            # sudo: mail.message - the authors of the history, read as the runtime reads the history itself
+            notices = set(self.env['mail.message'].sudo().search([
+                ('id', 'in', [entry['message_id'] for entry in before if entry['kind'] == AUTHOR_BOT]),
+                ('author_id', '=', odoobot.id)]).ids)
+
+        def files(entry):
+            return [bot_file_line(' '.join((attachment.name or '').split()), attachment.mimetype,
+                                  human_size(attachment.file_size))
+                    for attachment in entry.get('attachments') or ()]
+
+        def earlier(known):
+            entries = []
+            for entry in before:
+                if entry['message_id'] in notices:
+                    continue
+                if known and (entry['message_id'] <= known['message'] or entry['message_id'] in known['replies']):
+                    continue  # given to the bot in a turn whose answer was posted, or written by the bot
+                entries.append({'role': 'assistant' if entry['kind'] == AUTHOR_BOT else 'user',
+                                'text': entry['text'], 'labelled': entry['kind'] == AUTHOR_OPERATOR,
+                                'files': files(entry)})
+            return entries
+
+        entry = history[current] if current is not None else {'text': '', 'message_id': False}
+        message = {'text': entry['text'], 'files': files(entry)}
+        events = conversation['events']
+        texts = {'new': bot_api_message(session_id, [event['text'] for event in events], earlier(None), message, True)}
+        if stored:
+            sent_now = earlier(stored)
+            fresh = [event['text'] for event in events
+                     if event['kind'] != 'operator' or any(item['labelled'] for item in sent_now)]
+            texts['known'] = bot_api_message(session_id, fresh, sent_now, message, False)
+        else:
+            texts['known'] = texts['new']
+        return {
+            'texts': texts,
+            'state': {'thread': stored['thread'] if stored else None, 'accepted': False, 'forgotten': False},
+            'key': key,
+            'message_id': entry['message_id'],
+        }
+
+    def _ai_bot_api_answer(self, discuss_channel, request, deadline):
+        """One exchange with the bot of a Bot API request (bot_api_exchange: the POST, its polls, a second POST
+        after a busy thread, the turn again as a new thread). Whatever the outcome, the conversation's thread is
+        written as the exchange left it, and the request's payload is the last body sent.
+
+        Returns:
+            tuple: (reply texts, the answer as the call log shows it)
+        Raises:
+            what bot_api_exchange raises; LLMInvalidResponse for an answer that is not one, LLMEmptyResponse
+            for an answer without text
+        """
+        bot = request['bot']
+        try:
+            reply = bot_api_exchange(request['url'], request['token'], bot['texts'], bot['state'], deadline)
+        except BotApiInvalid as e:
+            raise LLMInvalidResponse(str(e))
+        finally:
+            request['payload'] = bot['state'].get('payload') or request['payload']
+            discuss_channel._ai_bot_thread_store(bot)
+        text = clean_answer(reply)
+        if not text:
+            raise LLMEmptyResponse('Empty response from the bot')
+        return [text], {'reply': text, 'thread': bot['state'].get('thread')}
 
     def _generate_ai_reply(self, discuss_channel, conversation, before_call=None, trigger_message=None, job=None):
         """
@@ -1269,7 +1393,7 @@ class ImLivechatChannel(models.Model):
         connection = assistant.connection_id
         result = {'replies': [], 'reply': None, 'skip': False, 'error': None, 'calls': 0,
                   'handoff': False, 'handoff_reason': None, 'usage': (0, 0),
-                  'assistant': assistant, 'connection': connection, 'left_out': []}
+                  'assistant': assistant, 'connection': connection, 'left_out': [], 'bot_thread': None}
         backend = connection.backend_type or BACKEND_OPENAI
         log_base = {
             'channel': channel, 'discuss_channel': discuss_channel, 'assistant': assistant,
@@ -1280,6 +1404,9 @@ class ImLivechatChannel(models.Model):
         started = time.time()
         try:
             request = channel._ai_build_request(discuss_channel, conversation, trigger_message)
+            if request.get('bot'):
+                # contract 3.15: what the job needs once the answer is posted (and to commit the thread at once)
+                result['bot_thread'] = {'key': request['bot']['key'], 'message_id': request['bot']['message_id']}
         except LLMNotConfigured as e:
             result['error'] = self._short_llm_error(e)
             result['error_exc'] = e
@@ -1309,9 +1436,14 @@ class ImLivechatChannel(models.Model):
             left = max(1.0, deadline - time.time())
             http_status = None
             try:
-                response = self._ai_post(request, timeout=(min(CONNECT_TIMEOUT, left), left))
-                http_status = getattr(response, 'status_code', None)
-                texts, skip, data = self._ai_parse_response(backend, response)
+                if backend == BACKEND_BOT_API:
+                    # contract 3.15: the POSTs and polls of one turn are one request, within the deadline
+                    texts, data = channel._ai_bot_api_answer(discuss_channel, request, deadline)
+                    skip, http_status = False, request['bot']['state'].get('http_status') or 200
+                else:
+                    response = self._ai_post(request, timeout=(min(CONNECT_TIMEOUT, left), left))
+                    http_status = getattr(response, 'status_code', None)
+                    texts, skip, data = self._ai_parse_response(backend, response)
                 prompt, completion, total = usage_tokens(data.get('usage') if isinstance(data, dict) else None)
                 channel._create_api_log(
                     status='ok', request_payload=request['payload'], response_payload=data,
@@ -1331,6 +1463,9 @@ class ImLivechatChannel(models.Model):
             except Exception as e:  # noqa: BLE001 - every failure is retried or reported
                 if isinstance(e, requests.HTTPError) and e.response is not None:
                     http_status = e.response.status_code
+                elif backend == BACKEND_BOT_API and http_status is None:
+                    # an answer that was read but is not one (needs_approval, no reply text): its status
+                    http_status = request['bot']['state'].get('http_status')
                 # Full detail goes to the server log only (ids, status, type);
                 # the stored log keeps the exception type name, never the
                 # upstream body, a header or the key.

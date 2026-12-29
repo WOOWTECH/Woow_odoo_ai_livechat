@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Contract v1.4 checks, shared by Discuss AI, Project AI and Live Chat AI (docs/CONTRACT.md).
+"""Contract v1.5 checks, shared by Discuss AI, Project AI and Live Chat AI (docs/CONTRACT.md).
 
-This file, ``__init__.py``, the four JSON fixtures, ``SHA256SUMS`` and ``READY`` are copied byte for byte into
+This file, ``__init__.py``, the five JSON fixtures, ``SHA256SUMS`` and ``READY`` are copied byte for byte into
 ``<module>/tests/contract/``; never edit them in a product repo (a change is a new contract version).
 
 How a product uses it (its own ``tests/test_contract.py``, imported in ``tests/__init__.py``)::
@@ -17,10 +17,10 @@ How a product uses it (its own ``tests/test_contract.py``, imported in ``tests/_
 
         def test_contract_01_answers(self):
             self.contract_check_01_answers()
-        ...                                                # one wrapper per check, 01 to 15
+        ...                                                # one wrapper per check, 01 to 16
 
 Odoo 18 collects only the ``test*`` methods a test class defines itself, so the product writes the
-fifteen one-line wrappers; check 07 fails when one is missing, skipped, or does not call its check.
+sixteen one-line wrappers; check 07 fails when one is missing, skipped, or does not call its check.
 Run them at the default or the info log level, never warn or error (check 08 reads every record).
 
 Class attributes (the product sets them; check 07 compares the product's values with CONTRACT.md 3.1,
@@ -43,16 +43,17 @@ Class attributes (the product sets them; check 07 compares the product's values 
 Adapter hooks (the product implements them; ``spec`` is a dict, see ``contract_spec``):
 
 - ``contract_call(spec)``: run ONE call of the product's own backend function for a conversation of
-  ``spec`` (no reply posted). The harness has patched requests.post. Return a dict: ``replies`` (list of
+  ``spec`` (no reply posted). The harness has patched requests.post (for a Bot API connection also
+  requests.get and time.sleep: the polls). Return a dict: ``replies`` (list of
   {'text', 'attachments'}), ``skip``, ``handoff``, ``handoff_reason``, ``status`` (the call log status:
   ok, http_error, timeout, invalid_response, error) and ``tokens`` ((prompt, completion, total)).
 - ``contract_turn(spec)``: run ONE whole turn: the person of ``spec`` posts ``spec['text']`` and the
   product's reply job runs once in the test transaction. With ``spec['history']`` (requests.json
   "history"), first the person posts ``user_text`` with the attachment, the assistant's answer
   ``assistant_text`` is posted as the assistant, and a product with ``contract_events`` records one
-  conversation event of its own kind; still one backend call. With ``spec['twice']`` (check 15), the person
-  then posts ``spec['text']`` once more in the same conversation and the product's reply job for that message
-  runs once too. Return a dict of lists of str: ``call_logs`` (every text field of the call logs written),
+  conversation event of its own kind; still one backend call. The person posts ``spec['text']``
+  ``spec['turns']`` times in the same conversation (2 with ``spec['twice']``, check 15; up to 3 in check 16), and
+  the product's reply job for each message runs once, in that order. Return a dict of lists of str: ``call_logs`` (every text field of the call logs written),
   ``job_errors``, ``messages`` (every message and staff alert the turn, or both turns, created: bodies,
   notices, activity notes).
 - ``contract_speaker_kind(spec)``: products with ``contract_speaker_label`` only: the kind of speaker the
@@ -105,12 +106,12 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import new_test_user
 from odoo.tools.misc import file_open
 
-CONTRACT_VERSION = 'v1.4'
+CONTRACT_VERSION = 'v1.5'
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURES = ('answers', 'requests', 'render', 'glossary')
+FIXTURES = ('answers', 'requests', 'render', 'glossary', 'bot_api')
 CHECKS = ('01_answers', '02_requests', '03_vectors', '04_render', '05_glossary', '06_neutralize', '07_sums',
           '08_secrets', '09_customer_safe', '10_retries', '11_gate', '12_identity_block', '13_connections',
-          '14_job_rows', '15_file_fallback')
+          '14_job_rows', '15_file_fallback', '16_bot_api')
 PRODUCT_FLAGS = ('surface_type', 'session_prefix', 'text_only', 'streams', 'identity_block', 'link_policy',
                  'speaker_label', 'events')
 SECRET_KEY = 'sk-contract-secret-7f3a9c'
@@ -121,7 +122,7 @@ _fixtures = {}
 
 
 def contract_fixture(name):
-    """One of the four fixtures (parsed once per process)."""
+    """One of the five fixtures (parsed once per process)."""
     if name not in _fixtures:
         with open(os.path.join(HERE, '%s.json' % name), encoding='utf-8') as fp:
             _fixtures[name] = json.load(fp)
@@ -294,7 +295,7 @@ def _type_ok(value, kind):
 
 
 class ContractChecks:
-    """Mixin with the fifteen contract checks; see the module docstring."""
+    """Mixin with the sixteen contract checks; see the module docstring."""
 
     contract_module = None
     contract_surface_type = None
@@ -366,18 +367,20 @@ class ContractChecks:
     def contract_spec(self, **values):
         """A call or turn spec: the canned conversation of requests.json, overridden by ``values``.
 
-        Keys: backend ('openai' or 'n8n'), stream, endpoint, key (LiteLLM API key, or n8n signing
-        secret; None: unsigned), model, timeout (timeout_seconds, None: default), retries (max_retries,
+        Keys: backend ('openai', 'n8n' or 'bot_api'), stream, endpoint, key (LiteLLM or Bot API key, or n8n
+        signing secret; None: unsigned), model, timeout (timeout_seconds, None: default), retries (max_retries,
         None: default), log_payload, prompt, text, person_name, person_email, from_assistant, history (None,
         or requests.json "history": an earlier turn), twice (contract_turn only: the person asks a second time
-        in the same conversation, check 15)."""
+        in the same conversation, check 15), turns (contract_turn only: how many times the person asks in the
+        same conversation, one reply job each; default 2 with twice, else 1; check 16)."""
         conv = contract_fixture('requests')['conversation']
         backend = values.get('backend', 'openai')
+        bot = contract_fixture('bot_api')['connection']
         spec = {
             'backend': backend,
             'stream': False,
-            'endpoint': conv['endpoint_litellm'] if backend == 'openai' else conv['endpoint_n8n'],
-            'key': conv['api_key'] if backend == 'openai' else conv['secret'],
+            'endpoint': {'openai': conv['endpoint_litellm'], 'bot_api': bot['endpoint']}.get(backend, conv['endpoint_n8n']),
+            'key': {'openai': conv['api_key'], 'bot_api': bot['key']}.get(backend, conv['secret']),
             'model': conv['model'],
             'timeout': None,
             'retries': None,
@@ -389,10 +392,13 @@ class ContractChecks:
             'from_assistant': False,
             'history': None,
             'twice': False,
+            'turns': None,
         }
         spec.update(values)
         if not self.contract_streams:
             spec['stream'] = False
+        if spec['turns'] is None:
+            spec['turns'] = 2 if spec['twice'] else 1
         return spec
 
     def _contract_patch_post(self, **kwargs):
@@ -965,6 +971,8 @@ class ContractChecks:
             paths.append(('litellm streamed', {'backend': 'openai', 'stream': True}))
         # n8n: the signing secret, and a workflow URL that is itself a secret
         paths.append(('n8n', {'backend': 'n8n', 'endpoint': conv['endpoint_n8n'] + '/' + SECRET_KEY}))
+        # Bot API: the key (3.15)
+        paths.append(('bot api', {'backend': 'bot_api'}))
         cases = [(path, label, failure, values) for path, values in paths for label, failure in failures.items()]
         if self.contract_streams:
             stream_error = 'data: %s\n\n' % json.dumps({'error': {'message': 'quota %s' % SECRET_KEY,
@@ -1052,7 +1060,7 @@ class ContractChecks:
             waits = [call.args[0] if call.args else call.kwargs.get('secs') for call in sleep.call_args_list]
             return result.get('status'), post.call_count, waits
 
-        answer = contract_fixture('requests')['answers']['litellm' if backend == 'openai' else 'n8n']
+        answer = contract_fixture('requests')['answers'][{'openai': 'litellm'}.get(backend, backend)]
 
         def ok():
             return FakeResponse(200, body=answer)
@@ -1077,6 +1085,12 @@ class ContractChecks:
             ('deadline: no retry past it', [status(429), status(429), status(429)], {'timeout': 10},
              ('http_error', 2, [3])),
         ]
+        if backend == 'bot_api':
+            # 3.15: HTTP 409 without a status (the bot is at its limit) is retried like 429; 403 is not
+            cases += [
+                ('409 at the limit, retried', [status(409), ok()], {'retries': 1}, ('ok', 2, [3])),
+                ('403', [status(403), ok()], {}, ('http_error', 1, [])),
+            ]
         for label, effects, options, expected in cases:
             with self.subTest(case=label):
                 self.assertEqual(run(effects, **options), expected, '%s: %s' % (backend, label))
@@ -1225,3 +1239,371 @@ class ContractChecks:
                     if case['clean']:
                         self.assertNotIn(case['clean'], system, 'no identity block')
                     self.assertNotIn(case['raw'], system, 'no identity block')
+
+    # --- 16: the Bot API backend (3.3, 3.15) ---
+
+    def contract_check_16_bot_api(self):
+        rules = contract_fixture('bot_api')
+        self._contract_check_bot_connection(rules)
+        self._contract_check_bot_answers(rules)
+        self._contract_check_bot_turns(rules)
+        self._contract_check_retries('bot_api')
+        self._contract_check_bot_test_connection(rules)
+        self._contract_check_bot_neutralize()
+
+    @staticmethod
+    def _contract_bot_response(step):
+        if step.get('raise') == 'refused':
+            return _refused()
+        if step.get('raise') == 'read_timeout':
+            return requests.ReadTimeout('read timed out')
+        if 'raw' in step:
+            return FakeResponse(step['status'], raw=step['raw'])
+        return FakeResponse(step['status'], body=step['body'])
+
+    def _contract_bot_post(self, spec, call):
+        """The parsed body of one Bot API POST (3.15), after the URL, header, bytes and key rules."""
+        rules = contract_fixture('bot_api')['request']
+        url = call.args[0] if call.args else call.kwargs.get('url')
+        kwargs = call.kwargs
+        data = kwargs.get('data')
+        self.assertEqual(url, spec['endpoint'], 'the message is posted to the endpoint URL as it is')
+        self.assertIsInstance(data, bytes, 'the Bot API body is sent as bytes (data=), not %s' % type(data).__name__)
+        headers = _lower_headers(kwargs)
+        self.assertEqual(headers.get('content-type'), rules['content_type'])
+        self.assertEqual(headers.get('authorization'), rules['authorization'].format(key=spec['key']))
+        self.assertIs(kwargs.get('allow_redirects'), False, 'redirects are never followed')
+        payload = json.loads(data.decode('utf-8'))
+        self.assertEqual(data, json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8'),
+                         'the body is compact UTF-8 JSON')
+        self.assertEqual(list(payload), rules['keys_thread' if 'thread' in payload else 'keys_new_thread'],
+                         'the keys of the body, in order')
+        message, wait = payload['message'], payload['wait']
+        self.assertIsInstance(message, str)
+        self.assertTrue(message.strip(), 'the message is never empty')
+        self.assertLessEqual(len(message.encode('utf-16-le')) // 2, rules['max_units'])
+        self.assertTrue(isinstance(wait, int) and not isinstance(wait, bool) and 1 <= wait <= rules['max_wait'],
+                        'wait is whole seconds, 1 to %s: %r' % (rules['max_wait'], wait))
+        for banned in rules['never_in_message']:
+            self.assertNotIn(banned, message, 'no link is sent to a Bot API backend')
+        return payload
+
+    def _contract_bot_get(self, spec, call):
+        """The thread a Bot API GET asks for (3.15: a poll, or Test Connection), after the URL and header rules.
+        The thread is the query of the URL, or ``params=``."""
+        rules = contract_fixture('bot_api')
+        url = call.args[0] if call.args else call.kwargs.get('url')
+        kwargs = call.kwargs
+        base, _mark, query = url.partition('?')
+        self.assertEqual(base, spec['endpoint'])
+        values = dict(pair.split('=', 1) for pair in query.split('&') if '=' in pair)
+        values.update(kwargs.get('params') or {})
+        self.assertEqual(set(values), {rules['poll']['thread_param']}, 'the only parameter is the thread')
+        headers = _lower_headers(kwargs)
+        self.assertEqual(headers.get('authorization'), rules['request']['authorization'].format(key=spec['key']))
+        self.assertIs(kwargs.get('allow_redirects'), False, 'redirects are never followed')
+        connect, read = tuple(kwargs.get('timeout') or (None, None))
+        self.assertTrue(connect and read and connect <= rules['poll']['timeout'][0]
+                        and read <= rules['poll']['timeout'][1], 'timeout of a GET: %r' % (kwargs.get('timeout'),))
+        return values[rules['poll']['thread_param']]
+
+    def _contract_bot_stored(self, thread):
+        """How many conversations hold ``thread`` in the thread field of 3.1."""
+        name = contract_fixture('requests')['products'][self.contract_module]['bot_thread_fields']['thread']
+        self.env.flush_all()
+        self.env.cr.execute('SELECT count(*) FROM discuss_channel WHERE "%s" = %%s' % name, (thread,))  # noqa: S608
+        return self.env.cr.fetchone()[0]
+
+    def _contract_bot_first_line(self):
+        first = contract_fixture('bot_api')['request']['first_line']
+        head, tail = first.split('{session}')
+        return re.compile(re.escape(head) + self._contract_session_pattern().pattern + re.escape(tail))
+
+    def _contract_check_bot_new_thread(self, spec, payload, earlier=False):
+        """A message that starts a thread: the first line, the context block when there is one, the record block
+        when earlier messages exist, then the message being answered, last."""
+        rules = contract_fixture('bot_api')['request']
+        self.assertNotIn('thread', payload)
+        message = payload['message']
+        parts = message.split('\n\n')
+        self.assertRegex(parts[0].split('\n')[0], self._contract_bot_first_line(), 'the first line of a new thread')
+        text = self._contract_expected_text(spec)
+        self.assertTrue(message.endswith('\n\n' + text), 'the message being answered comes last, as typed')
+        self.assertNotIn(spec['prompt'], message, 'the system prompt is never sent to a Bot API backend')
+        self.assertNotIn(spec['person_email'], message, 'the email is never sent to a Bot API backend')
+        self.assertNotIn('Current time', message, 'the bot adds the time itself')
+        for opener, closer in ((rules['context_open'], rules['context_close']),
+                               (rules['record_open'], rules['record_close'])):
+            self.assertEqual(message.count('\n' + opener + '\n'), message.count('\n' + closer + '\n'),
+                             '%s is closed by %s' % (opener, closer))
+            self.assertLessEqual(message.count('\n' + opener + '\n'), 1)
+        if not earlier:
+            self.assertNotIn('\n' + rules['record_open'] + '\n', message, 'no record block without earlier messages')
+        if '\n' + rules['context_open'] + '\n' in message and '\n' + rules['record_open'] + '\n' in message:
+            self.assertLess(message.index(rules['context_open']), message.index(rules['record_open']),
+                            'the context block comes before the record block')
+        return message
+
+    def _contract_bot_record(self, message):
+        rules = contract_fixture('bot_api')['request']
+        message = '\n' + message  # in a known thread the block may come first
+        self.assertIn('\n' + rules['record_open'] + '\n', message, 'earlier messages are sent in the record block')
+        record = message.split('\n' + rules['record_open'] + '\n', 1)[1].split('\n' + rules['record_close'] + '\n', 1)[0]
+        return record
+
+    def _contract_check_bot_connection(self, rules):
+        from odoo.tests import Form  # noqa: PLC0415
+        conn = rules['connection']
+        Connection = self.env[self.contract_models['connection']]
+        bot = Connection.create({'name': 'Contract Bot API', 'backend_type': 'bot_api',
+                                 'endpoint_url': conn['endpoint']})
+        self.assertFalse(bot.customer_safe, 'Bot API: not safe until an administrator ticks it')
+        self.assertEqual(bot.timeout_seconds, conn['default_timeout'], 'a new Bot API connection waits 120 s')
+        self.assertEqual(bot.readiness, 'blocked', 'Bot API: blocked without a key')
+        bot.api_key = SECRET_KEY
+        bot.invalidate_recordset()
+        self.assertTrue(bot.api_key_set)
+        self.assertEqual(bot.readiness, 'ok', 'Bot API: ready with a URL and a key, without a model')
+        self.assertNotIn(SECRET_KEY, json.dumps(bot.read(['api_key', 'api_key_set']), default=str),
+                         'the key is write-only: read')
+        bot.customer_safe = True
+        self.assertTrue(bot.customer_safe)
+        bot.endpoint_url = conn['endpoint'].replace('contract-bot', 'other-bot')
+        self.assertFalse(bot.customer_safe, 'Bot API: cleared when the URL changes')
+        bot.invalidate_recordset()
+        self.assertEqual(bot.readiness, 'ok', 'another bot of the same server keeps the key')
+        for endpoint in conn['not_bot_api_endpoints']:
+            bot.endpoint_url = endpoint
+            bot.invalidate_recordset()
+            self.assertEqual(bot.readiness, 'blocked', 'not a Bot API address: %s' % endpoint)
+            self.assertNotIn(endpoint, bot.readiness_reason or '', 'readiness_reason never holds a URL')
+        bot.endpoint_url = conn['endpoint']
+        bot.customer_safe = True
+        bot.backend_type = 'openai'
+        self.assertTrue(bot.customer_safe, 'LiteLLM: write')
+        bot.backend_type = 'bot_api'
+        self.assertFalse(bot.customer_safe, 'Bot API: cleared when the type changes')
+        with Form(Connection) as form:
+            form.name = 'Contract Bot API form'
+            form.endpoint_url = conn['endpoint']
+            form.backend_type = 'bot_api'
+            self.assertFalse(form.customer_safe, 'onchange: Bot API')
+            self.assertEqual(form.timeout_seconds, conn['default_timeout'], 'onchange: the Bot API default')
+        self.assertFalse(form.record.customer_safe)
+        self.assertEqual(form.record.timeout_seconds, conn['default_timeout'])
+
+    def _contract_check_bot_answers(self, rules):
+        for case in rules['answers']:
+            with self.subTest(case=case['id']):
+                spec = self.contract_spec(backend='bot_api')
+                posts = [self._contract_bot_response(step) for step in case['post']]
+                gets = [self._contract_bot_response(step) for step in case['get']]
+                with self._contract_patch_post(side_effect=posts) as post, \
+                        patch(self.contract_get_target, side_effect=gets) as get, \
+                        patch(self.contract_sleep_target) as sleep:
+                    result = self.contract_call(spec)
+                expect = case['expect']
+                self.assertEqual(self._contract_normalize(result, with_tokens='tokens' in expect), expect, case['id'])
+                self.assertEqual(post.call_count, case['posts'], '%s: POSTs' % case['id'])
+                self.assertEqual(get.call_count, case['gets'], '%s: GETs' % case['id'])
+                waits = [call.args[0] if call.args else call.kwargs.get('secs') for call in sleep.call_args_list]
+                self.assertEqual(waits, case['sleeps'], '%s: waits between polls' % case['id'])
+                payload = self._contract_bot_post(spec, post.call_args_list[0])
+                self._contract_check_bot_new_thread(spec, payload)
+                # wait and the timeout of the POST follow the deadline: 120 s by default
+                request = rules['request']
+                connect, read = post.call_args_list[0].kwargs.get('timeout') or (None, None)
+                self.assertEqual(payload['wait'], request['max_wait'], 'wait with the default timeout')
+                self.assertTrue(connect and connect <= 10, 'connect timeout of the POST: %r' % connect)
+                self.assertEqual(round(read or 0), request['max_wait'] + request['post_grace'],
+                                 'read timeout of the POST: wait plus 10 s')
+                for call in get.call_args_list:
+                    self.assertEqual(self._contract_bot_get(spec, call), 't-1', 'a poll asks for the thread')
+        short = rules['request']['short_timeout']
+        spec = self.contract_spec(backend='bot_api', timeout=short['timeout'])
+        with self._contract_patch_post(return_value=FakeResponse(200, body={'reply': '好的', 'thread': 't-1'})) as post, \
+                patch(self.contract_get_target) as get, patch(self.contract_sleep_target):
+            self.contract_call(spec)
+        self.assertFalse(get.called)
+        payload = self._contract_bot_post(spec, post.call_args)
+        self.assertLessEqual(payload['wait'], short['max_wait'], 'wait never passes the deadline')
+        self.assertLessEqual(post.call_args.kwargs['timeout'][1], short['max_read'],
+                             'the POST is never read past the deadline')
+
+    def _contract_bot_turns(self, spec, posts, gets=()):
+        with self._contract_patch_post(side_effect=[self._contract_bot_response(step) for step in posts]) as post, \
+                patch(self.contract_get_target,
+                      side_effect=[self._contract_bot_response(step) for step in gets]) as get, \
+                patch(self.contract_sleep_target) as sleep:
+            artifacts = self.contract_turn(spec)
+        self.assertEqual(post.call_count, len(posts), 'POSTs of the turn(s)')
+        self.assertEqual(get.call_count, len(gets), 'GETs of the turn(s)')
+        waits = [call.args[0] if call.args else call.kwargs.get('secs') for call in sleep.call_args_list]
+        return [self._contract_bot_post(spec, call) for call in post.call_args_list], get, waits, artifacts
+
+    def _contract_check_bot_turns(self, rules):
+        request = rules['request']
+        history = contract_fixture('requests')['history']
+
+        def ok(reply='好的', thread='t-1'):
+            return {'status': 200, 'body': {'reply': reply, 'thread': thread}}
+
+        def posted(artifacts, text):
+            return any(text in (message or '') for message in artifacts.get('messages') or [])
+
+        # a new thread, then the same conversation again: the thread, and the text alone
+        spec = self.contract_spec(backend='bot_api', twice=True)
+        text = self._contract_expected_text(spec)
+        payloads, _get, _waits, artifacts = self._contract_bot_turns(
+            spec, [ok(thread='t-two'), ok(reply='第二次好的', thread='t-two')])
+        self._contract_check_bot_new_thread(spec, payloads[0])
+        self.assertEqual(payloads[1].get('thread'), 't-two', 'the conversation keeps its thread')
+        self.assertEqual(payloads[1]['message'], text, 'a known thread gets the new message alone')
+        self.assertTrue(posted(artifacts, '好的') and posted(artifacts, '第二次好的'), 'both answers are posted')
+        self.assertEqual(self._contract_bot_stored('t-two'), 1, 'the thread is stored on the conversation (3.1)')
+        # earlier messages the bot was never given: the record block
+        spec = self.contract_spec(backend='bot_api', history=history)
+        payloads, _get, _waits, _artifacts = self._contract_bot_turns(spec, [ok()])
+        message = self._contract_check_bot_new_thread(spec, payloads[0], earlier=True)
+        record = self._contract_bot_record(message)
+        label = self._contract_label(spec) if self.contract_speaker_label else ''
+        person = (label or request['user_prefix']) + history['user_text']
+        self.assertTrue(record.startswith(person + '\n'), 'the person\'s earlier message, then its file line')
+        self.assertIn('\n%s%s（%s，' % (request['file_line_prefix'], history['attachment']['name'],
+                                        history['attachment']['mimetype']), record, 'a file is one line, no link')
+        self.assertIn('\n\n' + request['assistant_prefix'] + history['assistant_text'], '\n\n' + record,
+                      'the assistant\'s earlier message')
+        self.assertNotIn(request['file_note'], record, 'the note follows the files of the message being answered')
+        if self.contract_events:
+            self.assertIn('[真人客服 ', record, 'an operator\'s message carries its label')
+        # the thread is gone (HTTP 404): the same turn again at once, as a new thread
+        spec = self.contract_spec(backend='bot_api', twice=True)
+        payloads, _get, waits, artifacts = self._contract_bot_turns(
+            spec, [ok(thread='t-gone'), {'status': 404, 'body': {'error': 'no such thread'}},
+                   ok(reply='新的對話好的', thread='t-after')])
+        self.assertEqual(payloads[1].get('thread'), 't-gone')
+        self.assertEqual(waits, [], 'sent again at once')
+        message = self._contract_check_bot_new_thread(spec, payloads[2], earlier=True)
+        record = self._contract_bot_record(message)
+        self.assertIn(self._contract_expected_text(spec), record, 'the new thread gets the earlier messages')
+        self.assertIn(request['assistant_prefix'] + '好的', record, 'and the earlier answer')
+        self.assertTrue(posted(artifacts, '新的對話好的'), 'the answer of the new thread is posted')
+        self.assertEqual((self._contract_bot_stored('t-gone'), self._contract_bot_stored('t-after')), (0, 1),
+                         'the conversation now holds the new thread')
+        # the thread still writes an earlier answer (HTTP 409 working): wait for it, then post again
+        spec = self.contract_spec(backend='bot_api', twice=True)
+        text = self._contract_expected_text(spec)
+        payloads, get, waits, artifacts = self._contract_bot_turns(
+            spec, [ok(thread='t-busy'), {'status': 409, 'body': {'thread': 't-busy', 'status': 'working'}},
+                   ok(reply='第二次好的', thread='t-busy')],
+            gets=[{'status': 202, 'body': {'thread': 't-busy', 'status': 'working'}},
+                  ok(reply='晚到的回覆', thread='t-busy')])
+        self.assertEqual(waits, [rules['poll']['interval']] * 2, 'the busy thread is polled every 2 s')
+        for call in get.call_args_list:
+            self.assertEqual(self._contract_bot_get(spec, call), 't-busy')
+        self.assertEqual((payloads[2].get('thread'), payloads[2]['message']), ('t-busy', text))
+        self.assertTrue(posted(artifacts, '第二次好的'))
+        self.assertFalse(posted(artifacts, '晚到的回覆'), 'the late answer of the earlier turn is never posted')
+        # the bot asked its owner (needs_approval): a stored thread is emptied
+        spec = self.contract_spec(backend='bot_api', twice=True)
+        payloads, _get, _waits, artifacts = self._contract_bot_turns(
+            spec, [ok(thread='t-ask'), {'status': 202, 'body': {'thread': 't-ask', 'status': 'needs_approval'}}])
+        self.assertEqual(payloads[1].get('thread'), 't-ask')
+        self.assertEqual(self._contract_bot_stored('t-ask'), 0, 'needs_approval forgets the stored thread')
+        # ... and a first turn that ends that way stores nothing: the next turn starts a new thread
+        spec = self.contract_spec(backend='bot_api', twice=True)
+        payloads, _get, _waits, artifacts = self._contract_bot_turns(
+            spec, [{'status': 202, 'body': {'thread': 't-ask2', 'status': 'needs_approval'}}, ok(thread='t-next')])
+        self._contract_check_bot_new_thread(spec, payloads[0])
+        self._contract_check_bot_new_thread(spec, payloads[1], earlier=True)
+        self.assertIn(self._contract_expected_text(spec), self._contract_bot_record(payloads[1]['message']))
+        self.assertTrue(artifacts.get('call_logs'), 'a call log is written')
+        self.assertEqual((self._contract_bot_stored('t-ask2'), self._contract_bot_stored('t-next')), (0, 1))
+        # a thread stuck on a question to its owner answers 409 to every POST: found by the poll, forgotten, and
+        # the turn goes on as a new thread at once
+        spec = self.contract_spec(backend='bot_api', twice=True)
+        payloads, get, waits, artifacts = self._contract_bot_turns(
+            spec, [ok(thread='t-stuck'), {'status': 409, 'body': {'thread': 't-stuck', 'status': 'working'}},
+                   ok(reply='新的對話好的', thread='t-unstuck')],
+            gets=[{'status': 202, 'body': {'thread': 't-stuck', 'status': 'needs_approval'}}])
+        self.assertEqual(waits, [rules['poll']['interval']])
+        self._contract_check_bot_new_thread(spec, payloads[2], earlier=True)
+        self.assertTrue(posted(artifacts, '新的對話好的'))
+        self.assertEqual((self._contract_bot_stored('t-stuck'), self._contract_bot_stored('t-unstuck')), (0, 1))
+        # the bot accepted the message and never answered (the poll failed): the message comes back as an earlier
+        # message of the next turn, in the same thread
+        spec = self.contract_spec(backend='bot_api', twice=True)
+        text = self._contract_expected_text(spec)
+        payloads, _get, _waits, artifacts = self._contract_bot_turns(
+            spec, [{'status': 202, 'body': {'thread': 't-late', 'status': 'working'}},
+                   ok(reply='第二次好的', thread='t-late')],
+            gets=[{'status': 502, 'body': {'error': 'The bot could not answer.'}}])
+        self.assertEqual(payloads[1].get('thread'), 't-late', 'the bot has the message: its thread is stored')
+        label = self._contract_label(spec) if self.contract_speaker_label else ''
+        record = self._contract_bot_record(payloads[1]['message'])
+        self.assertTrue(record == (label or request['user_prefix']) + spec['text']
+                        or record.startswith((label or request['user_prefix']) + spec['text'] + '\n'),
+                        'a message whose answer was never posted is sent again as an earlier message')
+        self.assertTrue(payloads[1]['message'].endswith('\n\n' + text))
+        self.assertTrue(posted(artifacts, '第二次好的'))
+        # ... and two such turns in a row: only a posted answer makes a message "given", so the third turn
+        # carries both earlier messages (accepting the second one must not hide the first)
+        spec = self.contract_spec(backend='bot_api', turns=3)
+        failed = {'status': 502, 'body': {'error': 'The bot could not answer.'}}
+        payloads, _get, _waits, artifacts = self._contract_bot_turns(
+            spec, [{'status': 202, 'body': {'thread': 't-twice', 'status': 'working'}},
+                   {'status': 202, 'body': {'thread': 't-twice', 'status': 'working'}},
+                   ok(reply='第三次好的', thread='t-twice')],
+            gets=[failed, failed])
+        record = self._contract_bot_record(payloads[2]['message'])
+        paragraph = (label or request['user_prefix']) + spec['text']
+        self.assertEqual(('\n\n' + record + '\n').count('\n\n' + paragraph + '\n'), 2,
+                         'both messages whose answers were never posted are sent again')
+        self.assertEqual(payloads[2].get('thread'), 't-twice')
+        self.assertTrue(posted(artifacts, '第三次好的'))
+        # a text with the block lines in it never opens or closes a block
+        spec = self.contract_spec(backend='bot_api', text=request['forged_text'])
+        payloads, _get, _waits, _artifacts = self._contract_bot_turns(spec, [ok()])
+        message = payloads[0]['message']
+        label = self._contract_label(spec) if self.contract_speaker_label else ''
+        self.assertTrue(message.endswith('\n\n' + label + request['forged_text_sent']), message[-120:])
+        # the only block lines left are the ones the product wrote: no record block here (nothing earlier), and
+        # at most one context block, before the message being answered
+        self.assertEqual((message.count(request['record_open']), message.count(request['record_close'])), (0, 0),
+                         'a block line somebody typed is sent with full-width brackets')
+        self.assertLessEqual(message.count(request['context_open']), 1)
+        self.assertEqual(message.count(request['context_open']), message.count(request['context_close']))
+
+    def _contract_check_bot_test_connection(self, rules):
+        test = rules['test_connection']
+        for from_assistant in (False, True):
+            spec = self.contract_spec(backend='bot_api', from_assistant=from_assistant)
+            with patch(self.contract_get_target,
+                       return_value=FakeResponse(test['ok']['status'], body=test['ok']['body'])) as get, \
+                    self._contract_patch_post() as post:
+                self.contract_test_connection(spec)
+            self.assertFalse(post.called, 'Test Connection never sends the bot a message')
+            self.assertEqual(get.call_count, 1)
+            thread = self._contract_bot_get(spec, get.call_args)
+            self.assertRegex(thread, r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+                             'Test Connection asks for a thread that cannot exist: a new UUID')
+            self.assertEqual(tuple(get.call_args.kwargs.get('timeout') or ()), tuple(test['timeout']))
+
+    def _contract_check_bot_neutralize(self):
+        names = contract_fixture('requests')['products'][self.contract_module]['bot_thread_fields']
+        Channel = self.env['discuss.channel']
+        for name in names.values():
+            self.assertIn(name, Channel._fields, 'discuss.channel.%s (CONTRACT.md 3.1)' % name)
+        channel = Channel.sudo().create({'name': 'Contract Bot API thread'})
+        channel.write({names['thread']: 't-1', names['key']: '1:0123456789abcdef',
+                       names['message']: 1, names['reply']: '2,3'})
+        self.env.flush_all()
+        with file_open('%s/data/neutralize.sql' % self.contract_module) as fp:
+            sql = fp.read()
+        cr = self.env.cr
+        with cr.savepoint(flush=False):
+            cr.execute(sql.strip())  # as odoo neutralize does
+        self.env.invalidate_all()
+        for name in names.values():
+            cr.execute('SELECT count(*) FROM discuss_channel WHERE "%s" IS NOT NULL' % name)  # noqa: S608
+            self.assertEqual(cr.fetchone()[0], 0, 'discuss_channel.%s cleared by neutralize.sql' % name)

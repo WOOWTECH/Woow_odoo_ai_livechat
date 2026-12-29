@@ -60,6 +60,14 @@ def reload_translations(cr):
 def migrate(cr, version):
     if not version:
         return
+    # The default texts come from the module's code translations: independent of the reload below.
+    try:
+        with cr.savepoint():
+            changed = api.Environment(cr, SUPERUSER_ID, {})['im_livechat.channel']._ai_localize_default_texts()
+        _logger.info("im_livechat_ai 18.0.2.4.0: default texts put in the site's language on %s channel(s)", changed)
+    except Exception as e:  # noqa: BLE001 - texts only: the visitors get them in their language anyway
+        _logger.warning("im_livechat_ai 18.0.2.4.0: default texts not put in the site's language (%s): %s",
+                        type(e).__name__, ''.join(traceback.format_tb(e.__traceback__)).rstrip())
     # Translations are labels only: a failure here must not stop the upgrade.
     try:
         with cr.savepoint():
@@ -72,5 +80,3 @@ def migrate(cr, version):
     if langs:
         _logger.info("im_livechat_ai 18.0.2.4.0: translations of this module reloaded over the old ones (%s)",
                      ', '.join(langs))
-    changed = api.Environment(cr, SUPERUSER_ID, {})['im_livechat.channel']._ai_localize_default_texts()
-    _logger.info("im_livechat_ai 18.0.2.4.0: default texts put in the site's language on %s channel(s)", changed)

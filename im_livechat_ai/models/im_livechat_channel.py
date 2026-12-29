@@ -750,7 +750,8 @@ class ImLivechatChannel(models.Model):
         infos = super()._get_channel_infos()
         channel = self.sudo()
         if channel.ai_enabled:
-            infos['default_message'] = self._ai_text(channel.ai_welcome_message, DEFAULT_WELCOME_MESSAGE)
+            infos['default_message'] = self._ai_text(channel.ai_welcome_message, DEFAULT_WELCOME_MESSAGE,
+                                                     lang=self.env.lang)
         return infos
 
     # --- No operator online (18.0.2.4.0) ---
@@ -764,21 +765,25 @@ class ImLivechatChannel(models.Model):
         return bool(channel.ai_enabled and channel.ai_answer_offline and not channel.available_operator_ids
                     and channel._ai_offline_operator() and channel._ai_connection_is_ready())
 
-    def _ai_offline_operator(self, previous_operator_id=None):
+    def _ai_offline_operator(self, previous_operator_id=None, visitor_user_id=None):
         """The operator a conversation is assigned to while none is online: the
         previous one when still an operator of the channel, else the first one
         (an internal user). The conversation is in their Discuss when they are
-        back. Without any operator the channel cannot open a conversation."""
+        back. Without any operator the channel cannot open a conversation.
+        An operator who tries the website chat is not assigned to themselves
+        when there is another one."""
         self.ensure_one()
         operators = self.sudo().user_ids.filtered(lambda user: user.active and not user.share).sorted('id')
         previous = operators.filtered(lambda user: user.partner_id.id == previous_operator_id)
-        return (previous or operators)[:1]
+        others = operators.filtered(lambda user: user.id != visitor_user_id)
+        return (previous or others or operators)[:1]
 
     def _get_livechat_discuss_channel_vals(self, anonymous_name, previous_operator_id=None, chatbot_script=None,
                                            user_id=None, country_id=None, lang=None):
         """A new conversation without a chatbot may be opened while no operator
         is online (see _get_operator)."""
-        channel = self if chatbot_script else self.with_context(im_livechat_ai_offline=True)
+        channel = self if chatbot_script else self.with_context(
+            im_livechat_ai_offline=True, im_livechat_ai_visitor_user=user_id)
         return super(ImLivechatChannel, channel)._get_livechat_discuss_channel_vals(
             anonymous_name, previous_operator_id=previous_operator_id, chatbot_script=chatbot_script,
             user_id=user_id, country_id=country_id, lang=lang)
@@ -788,7 +793,8 @@ class ImLivechatChannel(models.Model):
         operator must still find nobody, so its own steps go on."""
         operator = super()._get_operator(previous_operator_id=previous_operator_id, lang=lang, country_id=country_id)
         if not operator and self.env.context.get('im_livechat_ai_offline') and self._ai_serves_offline():
-            return self._ai_offline_operator(previous_operator_id)
+            return self._ai_offline_operator(
+                previous_operator_id, visitor_user_id=self.env.context.get('im_livechat_ai_visitor_user'))
         return operator
 
     def get_livechat_info(self, username=None):
@@ -882,7 +888,13 @@ class ImLivechatChannel(models.Model):
         """A visitor text of the channel in the visitor's language: a text the
         administrator wrote is sent as written; an empty field and a default
         text nobody changed (English, or its translation in an installed
-        language) are the default in `lang`."""
+        language) are the default in `lang`. Without `lang` (the visitor's
+        language is unknown) the text is sent as stored; an empty field and
+        the untouched English default are the default in the site's language."""
+        if not lang:
+            if (stored or '').strip() not in ('', default):
+                return stored
+            lang = self.env['im_livechat.ai.assistant']._site_lang()
         env = self._ai_lang_env(lang)
         if (stored or '').strip():
             langs = [code for code, _name in self.env['res.lang'].get_installed()]
@@ -928,7 +940,7 @@ class ImLivechatChannel(models.Model):
     def _ai_error_text(self, lang=None):
         """The text the visitor gets when the AI cannot answer (the assistant's error message)."""
         self.ensure_one()
-        return self._ai_assistant()._error_text(lang)
+        return self._ai_assistant()._error_text(lang or self.env['im_livechat.ai.assistant']._site_lang())
 
     # --- Runtime bounds (legacy or hand-edited values never reach the backend) ---
 

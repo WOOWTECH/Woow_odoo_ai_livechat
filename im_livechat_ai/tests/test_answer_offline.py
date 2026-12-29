@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """18.0.2.4.0: the AI receives the visitors while no operator is online."""
 
+from datetime import timedelta
 from unittest.mock import patch
 
+from odoo import fields
 from odoo.tests.common import HttpCase, tagged, new_test_user
 
 from odoo.addons.im_livechat_ai.models.im_livechat_channel import (
@@ -84,7 +86,7 @@ class TestAnswerOffline(OfflineCase):
             self.assertEqual(job.kind, 'handoff')
             job._run_job(commit=False)
             self.assertFalse(post.called)
-            self.assertIn(self.channel._ai_offline_handoff_message_text(self.session._ai_visitor_lang()),
+            self.assertIn(self.channel._ai_offline_handoff_message_text(self.session._ai_visitor_own_lang()),
                           self._bot_messages()[-1].body.replace('<br>', '\n'))
             self.assertFalse(self.session._ai_is_paused())
             self.assertEqual(job.handoff_source, 'keyword')
@@ -100,6 +102,177 @@ class TestAnswerOffline(OfflineCase):
             self._jobs()[-1]._run_job(commit=False)
             self.assertEqual(self._jobs()[-1].state, 'done')
             self.assertEqual(self._odoobot_chat_messages(self.operator), told)
+
+    def test_later_message_does_not_drop_the_handoff(self):
+        """Question, request for a human and phone number arrive together: all three are dealt with."""
+        with self._online(False), patch(POST, return_value=_ok('好的')):
+            self._guest_post('請問費用？')
+            self._guest_post('我要真人客服')
+            self._guest_post('王小明 0912345678')
+            question, handoff, phone = self._jobs()
+            self.assertEqual(handoff.kind, 'handoff')
+            self.assertEqual(self.Job._next_pending_job_id(self.session.id), handoff.id)
+            # the newest reply runs first (its thread got the session lock)
+            phone._run_job(commit=False)
+            self.assertEqual(question.state, 'skipped')
+            self.assertEqual(handoff.state, 'pending')
+            handoff._run_job(commit=False)
+        self.assertEqual(handoff.state, 'done')
+        self.assertEqual(len(self._odoobot_chat_messages(self.operator)), 1)
+
+    def test_question_before_the_request_is_answered(self):
+        with self._online(False), patch(POST, return_value=_ok('月費另計')):
+            self._guest_post('請問費用？')
+            self._guest_post('我要真人客服')
+            question, handoff = self._jobs()
+            question._run_job(commit=False)
+            self.assertEqual((question.state, handoff.state), ('done', 'pending'))
+
+    def test_every_operator_is_told_and_can_open_it(self):
+        second = new_test_user(self.env, login='offline_told', name='第二位',
+                               groups='base.group_user,im_livechat.im_livechat_group_user')
+        share = self.portal_user
+        self.channel.user_ids += second + share
+        # as in a real session: the visitor is a member before any operator joins
+        guest = self.env['mail.guest'].create({'name': 'Website Visitor'})
+        self.session.channel_member_ids = [(0, 0, {'guest_id': guest.id})]
+        with self._online(False):
+            self.assertFalse(self.env['discuss.channel'].with_user(second).search([('id', '=', self.session.id)]))
+            self._guest_post('我要真人客服')
+            self._jobs()._run_job(commit=False)
+        for partner in self.operator + second.partner_id:
+            self.assertEqual(len(self._odoobot_chat_messages(partner)), 1)
+        self.assertTrue(self.env['discuss.channel'].with_user(second).search([('id', '=', self.session.id)]))
+        self.assertNotIn(share.partner_id, self.session.channel_member_ids.partner_id)
+        self.assertEqual(self.session.livechat_operator_id, self.operator)
+        # any of them takes over
+        self._post('我是第二位', second.partner_id)
+        self.assertTrue(self.session._ai_is_paused())
+
+    def test_repeated_requests_are_announced_again_after_the_wait(self):
+        with self._online(False):
+            for minutes, count in ((0, 1), (6, 1), (12, 2)):
+                self._jobs().write({'finished_at': fields.Datetime.now() - timedelta(minutes=6)})
+                if minutes == 12:
+                    self._jobs()[0].finished_at = fields.Datetime.now() - timedelta(minutes=12)
+                self._guest_post('真人客服')
+                self._jobs()[-1]._run_job(commit=False)
+                self.assertEqual(len(self._odoobot_chat_messages(self.operator)), count)
+
+    def test_operator_comes_online_before_the_job_runs(self):
+        with self._online(False):
+            self._guest_post('我要真人客服')
+            self._guest_post('王小明 0912345678')
+        self.assertFalse(self.session._ai_is_paused())
+        handoff, phone = self._jobs()
+        with self._online():
+            handoff._run_job(commit=False)
+        self.assertTrue(self.session._ai_is_paused())
+        # what was written after the request is answered when the wait ends, not dropped
+        self.assertEqual((phone.state, phone.deferred, phone.run_after),
+                         ('pending', True, self.session.ai_paused_until))
+
+    def _second_operator(self):
+        """A second operator of the channel, not in the conversation (which has a visitor, as in a real one)."""
+        second = new_test_user(self.env, login='offline_told', name='第二位',
+                               groups='base.group_user,im_livechat.im_livechat_group_user')
+        self.channel.user_ids += second
+        guest = self.env['mail.guest'].create({'name': 'Website Visitor'})
+        self.session.channel_member_ids = [(0, 0, {'guest_id': guest.id})]
+        return second
+
+    def _only_online(self, users):
+        return patch(ONLINE, lambda user: user in users)
+
+    def _assert_told(self, user, told=True):
+        self.assertEqual(len(self._odoobot_chat_messages(user.partner_id)), int(told))
+        self.assertEqual(bool(self.env['discuss.channel'].with_user(user).search([('id', '=', self.session.id)])), told)
+
+    def test_the_operator_online_is_told_when_the_assigned_one_is_away(self):
+        second = self._second_operator()
+        with self._only_online(second):
+            self._guest_post('我要真人客服')
+            self._jobs()._run_job(commit=False)
+        self.assertTrue(self.session._ai_waiting_for_human())
+        self._assert_told(second)
+
+    def test_the_operator_who_comes_online_is_told(self):
+        second = self._second_operator()
+        with self._online(False):
+            self._guest_post('我要真人客服')
+        with self._only_online(second):
+            self._jobs()._run_job(commit=False)
+        self.assertTrue(self.session._ai_waiting_for_human())
+        self._assert_told(second)
+
+    def test_backend_handoff_tells_the_operator_online(self):
+        second = self._second_operator()
+        with self._only_online(second), patch(POST, return_value=_ok('我請同事協助您。\n[[handoff]]')):
+            self._guest_post('我想找你們主管談')
+            self._jobs()._run_job(commit=False)
+        self.assertTrue(self.session._ai_waiting_for_human())
+        self._assert_told(second)
+
+    def test_assigned_operator_online_keeps_the_others_out(self):
+        second = self._second_operator()
+        with self._online():
+            self._guest_post('我要真人客服')
+            self._jobs()._run_job(commit=False)
+        self._assert_told(second, told=False)
+        self.assertEqual(len(self._odoobot_chat_messages(self.operator)), 1)
+
+    def test_question_waiting_behind_the_request_is_answered(self):
+        """The handoff goes first (another job was running): the question before it is not covered by it."""
+        with self._online(False), patch(POST, return_value=_ok('月費另計')):
+            self._guest_post('請問費用？')
+            self._guest_post('我要真人客服')
+            question, handoff = self._jobs()
+            handoff._run_job(commit=False)
+            self.assertEqual((question.state, handoff.state), ('pending', 'done'))
+            question._run_job(commit=False)
+        self.assertEqual(question.state, 'done')
+
+    def test_contact_request_is_not_repeated_after_a_backend_text(self):
+        with self._online(False), patch(POST, return_value=_ok('我請同事協助您。\n[[handoff]]')):
+            self._guest_post('我要真人客服')
+            self._jobs()._run_job(commit=False)
+            self._guest_post('我是王小明，請主管找我')
+            self._jobs()[-1]._run_job(commit=False)
+        bodies = self._bot_messages().mapped('body')
+        self.assertEqual(len(bodies), 2)
+        self.assertIn('我請同事協助您', bodies[-1])
+        self.assertEqual(len(self._odoobot_chat_messages(self.operator)), 1)
+
+    def test_operator_trying_the_chat_gets_another_operator(self):
+        other = new_test_user(self.env, login='offline_other', name='另一位', groups='base.group_user')
+        with self._online(False):
+            self.assertEqual(self._vals(user_id=self.operator_user.id)['livechat_operator_id'], self.operator.id)
+            self.channel.user_ids += other
+            self.assertEqual(self._vals(user_id=self.operator_user.id)['livechat_operator_id'], other.partner_id.id)
+
+    def test_unknown_visitor_language_sends_the_stored_text(self):
+        """A LINE customer has no language in Odoo; the operator's (English) one is not used."""
+        self.env['res.lang']._activate_lang('zh_TW')
+        self.env['ir.module.module'].search([('name', '=', 'im_livechat_ai')])._update_translations('zh_TW')
+        self.env.company.partner_id.lang = 'zh_TW'
+        self.operator_user.lang = 'en_US'
+        chinese = self.channel._ai_handoff_message_text('zh_TW')
+        self.assertNotEqual(chinese, DEFAULT_HANDOFF_MESSAGE)
+        self.channel.ai_handoff_message = chinese
+        guest = self.env['mail.guest'].create({'name': 'LINE customer', 'lang': False})
+        self.session.channel_member_ids = [(0, 0, {'guest_id': guest.id})]
+        self.assertEqual(self.session._ai_visitor_own_lang(), '')
+        self.assertEqual(self.channel._ai_handoff_message_text(self.session._ai_visitor_own_lang()), chinese)
+        self.channel.ai_offline_handoff_message = False
+        self.assertEqual(self.channel._ai_offline_handoff_message_text(''),
+                         self.channel._ai_offline_handoff_message_text('zh_TW'))
+        self.assertIn('真人客服', self.channel._ai_offline_handoff_message_text(''))
+        # the English default nobody changed is not what a Chinese site's customer should get
+        self.channel.ai_handoff_message = DEFAULT_HANDOFF_MESSAGE
+        self.assertEqual(self.channel._ai_handoff_message_text(''), chinese)
+        guest.lang = 'en_US'
+        self.assertEqual(self.channel._ai_handoff_message_text(self.session._ai_visitor_own_lang()),
+                         DEFAULT_HANDOFF_MESSAGE)
 
     def test_backend_handoff_offline(self):
         with self._online(False), patch(POST, return_value=_ok('我請同事協助您。\n[[handoff]]')):
@@ -118,7 +291,8 @@ class TestAnswerOffline(OfflineCase):
             self._guest_post('我要真人客服')
             self._jobs()._run_job(commit=False)
         self.assertTrue(self.session._ai_is_paused())
-        self.assertIn(self.channel._ai_handoff_message_text(self.session._ai_visitor_lang()), self._bot_messages()[-1].body)
+        text = self.channel._ai_handoff_message_text(self.session._ai_visitor_own_lang())
+        self.assertIn(text, self._bot_messages()[-1].body)
 
     def test_switch_off_waits_as_before(self):
         self.channel.ai_answer_offline = False

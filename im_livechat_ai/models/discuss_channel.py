@@ -1412,6 +1412,23 @@ class DiscussChannel(models.Model):
         self.ensure_one()
         return self._ai_visitor_identity().get('lang') or ''
 
+    def _ai_visitor_own_lang(self):
+        """The visitor's own language (user, partner, guest or website visitor), '' when none of them has an
+        installed one. Never the operator's: a customer on LINE has no language in Odoo, and an administrator
+        whose language is English must not turn the texts of a Chinese site into English."""
+        self.ensure_one()
+        session = self.sudo()
+        member = self._ai_visitor_member()
+        partner = member.partner_id
+        users = partner.with_context(active_test=False).user_ids
+        own = ''
+        if partner and not (users and all(user._is_public() for user in users)):
+            own = users[:1].lang if users else partner.lang
+        elif member.guest_id:
+            own = member.guest_id.lang
+        website = session.livechat_visitor_id.lang_id.code if 'livechat_visitor_id' in session._fields else ''
+        return self._ai_installed_lang(own, website)
+
     def _ai_post_blocked_notice(self, livechat_channel):
         """Tell the conversation once per blocked period that the AI cannot
         answer right now: a notification message (the history never reads it,
@@ -1421,7 +1438,8 @@ class DiscussChannel(models.Model):
         session = self.sudo()
         if session.ai_blocked_notice_sent:
             return self.env['mail.message']
-        lang = self.env['im_livechat.ai.assistant']._installed_lang(session._ai_visitor_lang())
+        lang = self.env['im_livechat.ai.assistant']._installed_lang(
+            session._ai_visitor_own_lang(), self.env['im_livechat.ai.assistant']._site_lang())
         text = self.with_context(lang=lang).env._(
             'The AI assistant cannot answer right now. Our team will get back to you as soon as possible.')
         author = livechat_channel._get_bot_partner()

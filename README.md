@@ -719,7 +719,7 @@ The request and answer formats are in [docs/PROTOCOL.md](docs/PROTOCOL.md): the 
 ```
 im_livechat_ai/
 ├── __init__.py                          # hooks: the default bot's name; uninstall (18.0.1.x key column)
-├── __manifest__.py                      # v18.0.2.4.1
+├── __manifest__.py                      # v18.0.2.4.2
 ├── models/
 │   ├── ai_connection.py                 # im_livechat.ai.connection 「AI 連線」: backend, URL,
 │   │                                    #   write-only key (SQL-only column), model, timeout,
@@ -762,7 +762,7 @@ im_livechat_ai/
 │   ├── 18.0.2.0.0/                      # guards, kept columns, connections and assistants
 │   ├── 18.0.2.2.1/                      # source text of the "AI Bot" tag
 │   └── 18.0.2.3.0/                      # translations of the changed help texts
-├── tests/                               # 688 tests, the contract checks included
+├── tests/                               # 690 tests, the contract checks included
 │   └── contract/                        # contract v1.5 package (byte for byte, never edited)
 └── i18n/
     ├── im_livechat_ai.pot               # English source strings
@@ -816,13 +816,13 @@ A neutralized copy (`odoo neutralize`) never calls a real backend: the connectio
 
 ### Test Suite Overview
 
-The module has **688 automated tests** (Odoo 18.0-20250807, the production core; CI runs them on the current 18.0), the sixteen contract checks included. All HTTP calls are mocked: no key and no network access are needed.
+The module has **690 automated tests** (Odoo 18.0-20250807, the production core; CI runs them on the current 18.0), the sixteen contract checks included. All HTTP calls are mocked: no key and no network access are needed.
 
 | Test File | Tests | Coverage |
 |---|---|---|
 | `test_contract.py` | 16 | Contract v1.5 (tag `woow_ai_contract`): answers (labels in answers included), requests (the current time included), vectors, rendering, glossary, neutralize, sums, secrets, 「可給客戶使用」, retries and deadline, the blocked gate at the trigger and when the job runs, no identity block, connections, job rows from explicit values only (also against `ir.default`), the file fallback, the Bot API |
 | `test_bot_api.py` | 38 | The woowtechbot / MausBot backend (18.0.2.3.0): the address rule, the message of a new and of a known thread, files by name, the length limit; the thread stored, the bot's own answer not sent back, a superseded message, a question whose answer was dropped and an operator's words sent later, the text posted before a handoff, OdooBot's notices for operators left out, block lines in a text, another bot, a timeout while the bot works and the turn after it, a busy thread whose earlier turn failed, that is stuck on its owner or that is busy again, a question to the owner, a lost thread; retries, a poll that cannot be sent, a failed poll with retries on, `wait` and the deadline, call log content and HTTP status; Test Connection, readiness, defaults and 「可給客戶使用」; who reads and writes the thread fields, a caller's thread, neutralize, the translation reload |
-| `test_answer_offline.py` | 26 | Nobody online (18.0.2.4.0, 18.0.2.4.1): the chat button, the operator assigned, the request for a human and what is written around it, who is notified and can open the conversation, the visitor's language, the switch, the built-in keywords |
+| `test_answer_offline.py` | 28 | Nobody online (18.0.2.4.0 to 18.0.2.4.2): the chat button, the operator assigned, the request for a human and what is written around it, who is notified and can open the conversation, the visitor's language, the switch, the built-in keywords |
 | `test_current_time.py` | 9 | The current time (18.0.2.1.0): the company's working schedule first (needs the Resource module), then its contact's time zone, the visitor's (guest, user), UTC, unknown names skipped; the LiteLLM line at the end of the system message, the n8n `now`, one reading of the clock per request |
 | `test_answer_labels.py` | 13 | Labels in answers (18.0.2.1.0): the rule (kinds, white space as `str.isspace()` plus U+200B and U+FEFF, not a label, a Markdown link), after `<think>` and special tokens (nested ones, ten deep, and those a removed block forms; cleaning until nothing changes), the bench's operator label after a pause, a label with a `[[handoff]]` marker before or after it, labels only, n8n replies and handoff |
 | `test_file_fallback.py` | 31 | The file fallback (18.0.2.1.0): each refusing status, the statuses that do not start it, no file no fallback, documents in file mode, the second step, the newest file kept, retries first and not counted, the retries of each request, the deadline (less than a second left, checked again right before sending, the second step), the timeouts of a fallback request capped by the time left, the request built again with its own time, the gate before a fallback request and a retry, a request that cannot be built, n8n unchanged, call logs; the memory only after an answered request (every step refused, a fallback failing otherwise), across turns, as the union of the jobs, after a death during the fallback or before the post, kept by the cleanup, cleared by **Forget Files Sent as Links** (system administrators, the whole conversation), no slot taken, never filled from `ir.default` |
@@ -942,6 +942,13 @@ Per AI connection: a LiteLLM server (`/v1/chat/completions`), an n8n instance wi
 ---
 
 ## Changelog
+
+### v18.0.2.4.2
+
+- Visitors of different operators who ask for a human at almost the same moment: every operator is notified for each of them. In 18.0.2.4.1 a database deadlock could lose the notification of one conversation (the visitor got the message and the operators had joined).
+- An operator who replies at the moment the request for a human is processed is taken into account before the AI asks for contact details.
+
+No new fields, views or data: update with `-u im_livechat_ai`. To go back to 18.0.2.4.1, deploy its code and run `-u im_livechat_ai` (this rollback was not rehearsed).
 
 ### v18.0.2.4.1
 

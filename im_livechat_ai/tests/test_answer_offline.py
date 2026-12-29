@@ -4,6 +4,8 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from psycopg2.errors import DeadlockDetected
+
 from odoo import fields
 from odoo.tests.common import HttpCase, tagged, new_test_user
 
@@ -148,6 +150,55 @@ class TestAnswerOffline(OfflineCase):
         # any of them takes over
         self._post('我是第二位', second.partner_id)
         self.assertTrue(self.session._ai_is_paused())
+
+    def _two_operators(self):
+        """The assigned operator has the higher id, so the assigned one first and the ids disagree."""
+        first = new_test_user(self.env, login='notify_first', name='甲', groups='base.group_user')
+        assigned = new_test_user(self.env, login='notify_assigned', name='乙', groups='base.group_user')
+        self.channel.user_ids = [(6, 0, (first + assigned).ids)]
+        self.session.livechat_operator_id = assigned.partner_id
+        return first.partner_id, assigned.partner_id
+
+    def test_operators_are_told_in_the_same_order(self):
+        """Two visitors of different operators ask at the same moment: the jobs lock the chats in one order."""
+        first, assigned = self._two_operators()
+        self.assertLess(first.id, assigned.id)
+        order = []
+        Channel = self.env.registry['discuss.channel']
+        channel_get = Channel.channel_get
+
+        def spy(records, partners_to, pin=True, force_open=False):
+            order.append(partners_to[0])
+            return channel_get(records, partners_to, pin=pin, force_open=force_open)
+        with self._online(False), patch.object(Channel, 'channel_get', spy):
+            self._guest_post('我要真人客服')
+            self._jobs()._run_job(commit=False)
+        # the operators have joined the conversation by now; the assigned one is the first of the recipients
+        recipients = self.Job._ai_recipients(self.session, self.channel)
+        self.assertEqual(recipients[0], assigned)
+        self.assertLessEqual((first + assigned), recipients)
+        self.assertEqual(order, sorted(recipients.ids))
+
+    def test_notification_is_sent_again_after_a_deadlock(self):
+        """The job is already committed as done: nothing else would send the notification."""
+        first, assigned = self._two_operators()
+        with self._online(False):
+            self._guest_post('我要真人客服')
+            job = self._jobs()
+            Job = self.env.registry['im_livechat.ai.job']
+            notify, calls = Job._ai_notify, []
+
+            def deadlock_once(records, *args, **kwargs):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise DeadlockDetected()
+                return notify(records, *args, **kwargs)
+            with patch.object(Job, '_ai_notify', deadlock_once), patch.object(self.env.cr, 'rollback') as rollback, \
+                    patch('odoo.addons.im_livechat_ai.models.livechat_ai_job.time.sleep'):
+                job._run_job(commit=False)
+        self.assertEqual((len(calls), rollback.call_count, job.state), (2, 1, 'done'))
+        for partner in first + assigned:
+            self.assertEqual(len(self._odoobot_chat_messages(partner)), 1)
 
     def test_repeated_requests_are_announced_again_after_the_wait(self):
         with self._online(False):

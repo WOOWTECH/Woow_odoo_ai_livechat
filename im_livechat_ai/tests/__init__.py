@@ -26,3 +26,4 @@ from . import test_answer_labels
 from . import test_file_fallback
 from . import test_template_lines
 from . import test_bot_api
+from . import test_answer_offline

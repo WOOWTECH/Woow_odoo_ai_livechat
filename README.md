@@ -19,6 +19,7 @@
 - [Three separate AI products](#three-separate-ai-products)
 - [Alignment (contract v1.5)](#alignment-contract-v15)
 - [Overview](#overview)
+- [Upgrading to 18.0.2.4.0](#upgrading-to-180240)
 - [Upgrading to 18.0.2.3.0](#upgrading-to-180230)
 - [Upgrading to 18.0.2.2.1](#upgrading-to-180221)
 - [Upgrading to 18.0.2.1.0](#upgrading-to-180210)
@@ -83,6 +84,14 @@ Odoo only **records, forwards and manages** the conversation: the persona, tools
 **Limits live in the LiteLLM key.** Give each Live Chat connection its own LiteLLM virtual key with requests and tokens per minute, parallel requests and a budget. A woowtechbot / MausBot server has its own limits (see [its section](#woowtechbot--mausbot-bot-api)). Odoo has no usage limit, only technical queue caps: one reply at a time per conversation, at most 30 unfinished replies per Live Chat channel (system parameter `im_livechat_ai.max_active_jobs`) and 60 for the whole database (`im_livechat_ai.max_active_jobs_total`; 0 turns either cap off), a 1.5 s debounce, at most 3 runs per reply job, and reply jobs older than 30 minutes are given up. Separately, each Odoo process lets only so many reply threads hold a database connection at the same time: half of what its connection pool (`db_maxconn`) leaves after the cron threads, so the other half stays free for web requests. A reply thread waits for such a slot holding no connection; one that waits too long leaves its job pending and the recovery cron runs it. A visitor message a cap refuses gets the same notice as a blocked channel, and the operators one alert, at most one per channel in 10 minutes. **AI Usage** counts replies and tokens per month, as a reference for invoicing by hand. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md#limits-and-queue-caps).
 
 ---
+
+## Upgrading to 18.0.2.4.0
+
+The AI also receives visitors while no operator is online. Odoo hides the website chat button when no operator of the channel is online; with AI on, that hid an assistant that could answer at night and on weekends.
+
+**What changes on existing sites**: the new switch **Answer When No Operator Is Online** is **on for every channel**. It only has an effect where the AI is on and can answer, so expect more AI answers outside office hours. Untick it on a channel to get the earlier behaviour back. A visitor who asks for a human while nobody is online is asked for contact details instead of waiting. A woowtechbot / MausBot channel without **Human Handoff Keywords** now uses the built-in list.
+
+`-u im_livechat_ai` adds two columns to `im_livechat_channel`, puts default texts nobody changed in the site's language, and reloads this module's translations (**an administrator's own translations of this module's terms are overwritten**; export them first). Texts an administrator wrote are kept. A rollback to 18.0.2.3.0 needs no data step: the two columns are ignored.
 
 ## Upgrading to 18.0.2.3.0
 
@@ -424,6 +433,7 @@ Two kinds of pause, stored on the conversation (`discuss.channel.ai_paused_until
 
 - **Operator replied** (`operator`) -- When an internal user posts in a conversation, the AI stays quiet there for **30 minutes** (**Pause After Human Reply**, per channel, 1-1440). Each further operator post extends the pause to now + 30 minutes (never shortens it). During this pause the AI sends nothing: no reply, no notice.
 - **Visitor asked for a human** (`handoff`) -- **The backend decides** (owner decision 40, the same protocol as Discuss AI): the visitor message goes to the backend as usual, and an answer that asks for a human hands over. LiteLLM backends end the reply with a line `[[handoff]]` (case-insensitive; spaces inside, backticks and the markdown escape `\[\[handoff\]\]` are accepted); n8n answers `"handoff": true` (top level or first item of an item list, optional `"handoff_reason"`, at most 300 characters kept), or ends `output` with the marker. The marker in a woowtechbot / MausBot reply works as in a LiteLLM reply, but Odoo does not ask the bot to write it. Odoo removes the marker, posts the reply text (the channel's **Handoff Message** when there is none; with `handoff`, `skip` is ignored), then runs the handoff: the AI **waits 10 minutes** for an operator (**Wait For Human After Handoff Request**, 1-1440), the operators are notified (with the reason) and the reply job records it (**Handoff Decided By** = AI backend, **Handoff Reason**). If an operator posts while the backend is answering, the answer is discarded and nothing is handed over. **The only prompt text Odoo adds** for this: on a channel with operators (an internal user among the Live Chat channel's operators) the surface text of a LiteLLM system message ends with the line (only the current time line follows it) 「訪客要求真人客服、想跟真人說話時，在回覆最後單獨一行寫 [[handoff]]，系統就會轉接真人客服（不要說無法轉接；只問電話或聯絡方式不算）。When the visitor asks for a human, end your reply with a line [[handoff]] and Odoo hands the conversation to a human operator.」; n8n gets `channel.livechat.handoff_available`; a woowtechbot / MausBot bot gets neither. **Handoff keywords** are an optional pre-filter, **empty by default**: a visitor message containing one is handed over at once without calling the backend (Chinese entries match anywhere, English words or phrases as whole words, case-insensitive).
+- **Nobody online** -- While no operator of the channel is online (and **Answer When No Operator Is Online** is ticked), there is no wait: the visitor gets the **Handoff Message (Nobody Online)**, which asks for contact details, the AI keeps answering, and the operators are notified (at most once per wait minutes and conversation). The conversation is in the Discuss app of the operator it was assigned to: the previous one, else the channel's first internal user.
 - **Waiting notice** -- The first visitor message during that wait gets one fixed reply (**Waiting Notice**, default "已通知客服人員，請稍候。若客服暫時無法回覆，AI 助理會在 10 分鐘後繼續為您服務。"; `%(minutes)s` is replaced with the wait minutes). Once per wait (`discuss.channel.ai_pause_notice_sent`), no backend call.
 - **Operator takes over** -- An operator post during the wait turns it into an operator pause that ends 30 minutes after that post, even when the wait was set longer (a 120-minute wait does not keep the AI quiet for 120 minutes); the notice and the deferred replies are dropped quietly.
 - **Auto-resume** -- If no operator replied when the wait ends, the AI answers everything the visitor wrote during the wait, without the visitor writing again: each such message gets a deferred reply job due at the end of the wait (`im_livechat.ai.job.deferred`), the recovery cron is triggered for that time, and the newest job answers them all in one reply (the others are skipped). Expect the answer within about a minute after the wait ends (cron wake-up).
@@ -611,6 +621,8 @@ An assistant or a connection that an AI-enabled channel answers with cannot be a
 | **Pause After Human Reply (minutes)** (`ai_handoff_pause_minutes`) | How long the AI stays quiet after an operator post (each post extends it), 1 - 1440. | `30` |
 | **Wait For Human After Handoff Request (minutes)** (`ai_handoff_wait_minutes`) | How long the AI waits for an operator after a handoff request before it answers again, 1 - 1440. | `10` |
 | **Human Handoff Keywords** (`ai_handoff_keywords`) | Optional pre-filter (the backend decides the handoff, see [Human Handoff](#human-handoff)): comma-separated; a visitor message containing one is handed over without calling the backend. Chinese entries match anywhere, English words/phrases match whole words, case-insensitive. Example: `找真人,轉人工,talk to a human`. | *(empty)* |
+| **Answer When No Operator Is Online** (`ai_answer_offline`) | Visitors see the chat button and get AI answers also while no operator is online. A channel rule that hides the button still hides it; a chatbot script is unchanged. | on |
+| **Handoff Message (Nobody Online)** (`ai_offline_handoff_message`) | Sent to the visitor who asks for a human while no operator is online. | zh_TW: 目前沒有真人客服在線。請在這裡留下您的姓名和電話或 Email… |
 | **Handoff Message** (`ai_handoff_message`) | Sent once to the visitor who asked for a human. | zh_TW: 已幫您通知客服，請稍候。 |
 | **Waiting Notice** (`ai_pause_notice`) | Sent once to the first visitor message during the wait; `%(minutes)s` becomes the wait minutes (other text is sent as written). | zh_TW: 已通知客服人員，請稍候。若客服暫時無法回覆，AI 助理會在 %(minutes)s 分鐘後繼續為您服務。 |
 
@@ -706,7 +718,7 @@ The request and answer formats are in [docs/PROTOCOL.md](docs/PROTOCOL.md): the 
 ```
 im_livechat_ai/
 ├── __init__.py                          # hooks: the default bot's name; uninstall (18.0.1.x key column)
-├── __manifest__.py                      # v18.0.2.3.0
+├── __manifest__.py                      # v18.0.2.4.0
 ├── models/
 │   ├── ai_connection.py                 # im_livechat.ai.connection 「AI 連線」: backend, URL,
 │   │                                    #   write-only key (SQL-only column), model, timeout,
@@ -928,6 +940,15 @@ Per AI connection: a LiteLLM server (`/v1/chat/completions`), an n8n instance wi
 ---
 
 ## Changelog
+
+### v18.0.2.4.0
+
+See [Upgrading to 18.0.2.4.0](#upgrading-to-180240):
+
+- **The AI receives visitors while no operator is online**: the chat button, the widget and new conversations (`ai_answer_offline`, on by default).
+- **Asking for a human while nobody is online**: contact details are asked for, the operators are notified, the AI is not paused (`ai_offline_handoff_message`).
+- **woowtechbot / MausBot**: empty **Human Handoff Keywords** mean the built-in list.
+- **Default texts** nobody changed are sent in the visitor's language and stored in the site's language.
 
 ### v18.0.2.3.0
 

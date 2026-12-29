@@ -636,7 +636,10 @@ class DiscussChannel(models.Model):
             # Operator pause: no reply, no notice.
             return
         if channel._ai_is_handoff_request(_clean_text(message.body)):
-            self._ai_pause(minutes=channel._ai_wait_minutes(), reason=PAUSE_HANDOFF)
+            # No operator online: waiting for one makes no sense. The handoff job asks for contact details and
+            # the AI keeps answering.
+            if not channel._ai_serves_offline():
+                self._ai_pause(minutes=channel._ai_wait_minutes(), reason=PAUSE_HANDOFF)
             channel._trigger_ai_response(discuss_channel=self, message=message, kind='handoff')
         else:
             channel._trigger_ai_response(discuss_channel=self, message=message)

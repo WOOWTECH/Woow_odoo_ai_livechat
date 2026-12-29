@@ -96,6 +96,9 @@ class TestContract(ContractChecks, TransactionCase):
                 'user_ids': [(4, self.operator.id)],
                 'ai_assistant_id': assistant.id,
                 'ai_enabled': True,
+                # one phrase no text of the package holds: the built-in keywords of a Bot API connection
+                # (18.0.2.4.0) would hand over the forged speaker label before the bot is called
+                'ai_handoff_keywords': 'contract-test-handoff',
             })
         return connection, assistant, channel
 

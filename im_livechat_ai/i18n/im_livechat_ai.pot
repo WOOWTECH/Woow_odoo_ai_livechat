@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 18.0-20250807\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 00:49+0000\n"
-"PO-Revision-Date: 2026-12-29 00:49+0000\n"
+"POT-Creation-Date: 2026-12-29 08:43+0000\n"
+"PO-Revision-Date: 2026-12-29 08:43+0000\n"
 "Last-Translator: \n"
 "Language-Team: \n"
 "MIME-Version: 1.0\n"
@@ -225,6 +225,11 @@ msgstr ""
 msgid ""
 "An AI connection says where the brain of the Live Chat AI assistants is: a LiteLLM server or an n8n\n"
 "                webhook, with its key and call settings."
+msgstr ""
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_im_livechat_channel__ai_answer_offline
+msgid "Answer When No Operator Is Online"
 msgstr ""
 
 #. module: im_livechat_ai
@@ -687,6 +692,11 @@ msgstr ""
 #. module: im_livechat_ai
 #: model:ir.model.fields,field_description:im_livechat_ai.field_im_livechat_channel__ai_handoff_message
 msgid "Handoff Message"
+msgstr ""
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,field_description:im_livechat_ai.field_im_livechat_channel__ai_offline_handoff_message
+msgid "Handoff Message (Nobody Online)"
 msgstr ""
 
 #. module: im_livechat_ai
@@ -1155,6 +1165,15 @@ msgid ""
 msgstr ""
 
 #. module: im_livechat_ai
+#. odoo-python
+#: code:addons/im_livechat_ai/models/im_livechat_channel.py:0
+msgid ""
+"Nobody from our team is online right now. Please leave your name and a phone"
+" number or email address here; we will contact you when we are back. "
+"Meanwhile I can keep answering your questions."
+msgstr ""
+
+#. module: im_livechat_ai
 #: model:ir.model.fields.selection,name:im_livechat_ai.selection__llm_api_log__status__ok
 #: model_terms:ir.ui.view,arch_db:im_livechat_ai.llm_api_log_view_search
 msgid "OK"
@@ -1247,7 +1266,8 @@ msgid ""
 "once without calling the backend, waits for an operator and notifies the "
 "operators. Chinese entries match anywhere in the message; English entries "
 "match whole words or phrases only, case-insensitive. Example: human "
-"agent,talk to a human."
+"agent,talk to a human. With a woowtechbot / MausBot connection an empty "
+"field means the built-in list, because the bot does not decide the handoff."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -1576,6 +1596,11 @@ msgstr ""
 #. module: im_livechat_ai
 #: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_channel__ai_handoff_message
 msgid "Sent to the visitor when they ask for a human operator"
+msgstr ""
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_channel__ai_offline_handoff_message
+msgid "Sent to the visitor who asks for a human while no operator is online."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -2053,6 +2078,15 @@ msgstr ""
 #. odoo-python
 #: code:addons/im_livechat_ai/models/livechat_ai_job.py:0
 msgid ""
+"The visitor in conversation \"%(session)s\" asked for a human while no "
+"operator was online. The AI asked for their contact details and keeps "
+"answering. Please open the conversation and get back to the visitor."
+msgstr ""
+
+#. module: im_livechat_ai
+#. odoo-python
+#: code:addons/im_livechat_ai/models/livechat_ai_job.py:0
+msgid ""
 "The visitor in conversation \"%(session)s\" asked for a human. The AI waits "
 "%(minutes)s minutes; if nobody replies, the AI answers the visitor again. "
 "Please take over soon."
@@ -2177,6 +2211,12 @@ msgid "Used In"
 msgstr ""
 
 #. module: im_livechat_ai
+#. odoo-python
+#: code:addons/im_livechat_ai/models/im_livechat_channel.py:0
+msgid "Visitor"
+msgstr ""
+
+#. module: im_livechat_ai
 #: model:ir.model.fields.selection,name:im_livechat_ai.selection__discuss_channel__ai_pause_reason__handoff
 msgid "Visitor asked for a human"
 msgstr ""
@@ -2192,6 +2232,15 @@ msgid ""
 "Visitor keyword: the visitor message contained a handoff keyword (no backend"
 " call). AI backend: the backend asked for a human ([[handoff]] or n8n "
 "\"handoff\": true)."
+msgstr ""
+
+#. module: im_livechat_ai
+#: model:ir.model.fields,help:im_livechat_ai.field_im_livechat_channel__ai_answer_offline
+msgid ""
+"Visitors see the chat button and get AI answers also while no operator of "
+"the channel is online. A visitor who asks for a human then is asked for "
+"contact details, the operators are notified, and the AI keeps answering. "
+"When unticked, the chat button is hidden while no operator is online."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -2294,6 +2343,13 @@ msgstr ""
 msgid ""
 "While AI is enabled, visitors see this welcome message instead of the\n"
 "                            channel welcome message, so they know they are talking to an AI."
+msgstr ""
+
+#. module: im_livechat_ai
+#: model_terms:ir.ui.view,arch_db:im_livechat_ai.im_livechat_channel_view_form_inherit_ai
+msgid ""
+"While no operator is online there is no wait: the visitor is asked for contact\n"
+"                            details, the operators are notified and the AI keeps answering."
 msgstr ""
 
 #. module: im_livechat_ai
@@ -2532,6 +2588,9 @@ msgid ""
 "  was not given yet; the assistant's system prompt and the content of files\n"
 "  are not sent; a thread the bot no longer knows is started again with the\n"
 "  earlier messages (contract v1.5)\n"
+"* No operator online: the AI still receives the visitors (a switch of the\n"
+"  channel, on by default); a visitor who asks for a human is asked for\n"
+"  contact details and the operators are notified\n"
 "* AI disclosure: robot avatar on the AI bot and an AI welcome message\n"
 "* Call logs (one per request, kept 30 days) and monthly usage, system\n"
 "  administrators only; content is stored only while enabled on the\n"

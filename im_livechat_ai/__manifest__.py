@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 {
     'name': 'Live Chat AI Integration',
-    'version': '18.0.2.3.0',
+    'version': '18.0.2.4.0',
     'category': 'Website/Live Chat',
     'summary': 'Answer Live Chat visitors with an AI assistant (LiteLLM, n8n or a woowtechbot / MausBot bot), '
                'configured in two layers: AI connections and AI assistants',
@@ -69,6 +69,9 @@ Features:
   was not given yet; the assistant's system prompt and the content of files
   are not sent; a thread the bot no longer knows is started again with the
   earlier messages (contract v1.5)
+* No operator online: the AI still receives the visitors (a switch of the
+  channel, on by default); a visitor who asks for a human is asked for
+  contact details and the operators are notified
 * AI disclosure: robot avatar on the AI bot and an AI welcome message
 * Call logs (one per request, kept 30 days) and monthly usage, system
   administrators only; content is stored only while enabled on the

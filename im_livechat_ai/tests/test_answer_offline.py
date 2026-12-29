@@ -1,0 +1,177 @@
+# -*- coding: utf-8 -*-
+"""18.0.2.4.0: the AI receives the visitors while no operator is online."""
+
+from unittest.mock import patch
+
+from odoo.tests.common import HttpCase, tagged, new_test_user
+
+from odoo.addons.im_livechat_ai.models.im_livechat_channel import (
+    DEFAULT_HANDOFF_MESSAGE, DEFAULT_OFFLINE_HANDOFF_MESSAGE, DEFAULT_WELCOME_MESSAGE, HANDOFF_KEYWORDS_1_1_0,
+)
+from .common import make_connection, set_ai
+from .test_handoff import POST, HandoffCase, _ok
+
+ONLINE = 'odoo.addons.bus.models.res_users.ResUsers._is_user_available'
+
+
+class OfflineCase(HandoffCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.channel.user_ids = [(6, 0, cls.operator_user.ids)]
+        cls.session.channel_member_ids = [(0, 0, {'partner_id': cls.operator.id})]
+
+    def _online(self, online=True):
+        return patch(ONLINE, lambda user: online)
+
+    def _vals(self, **kwargs):
+        return self.channel._get_livechat_discuss_channel_vals('Visitor', **kwargs)
+
+
+class TestAnswerOffline(OfflineCase):
+
+    def test_new_conversation_goes_to_an_offline_operator(self):
+        with self._online(False):
+            self.assertTrue(self.channel._ai_serves_offline())
+            self.assertEqual(self._vals()['livechat_operator_id'], self.operator.id)
+
+    def test_previous_operator_is_kept(self):
+        other = new_test_user(self.env, login='offline_second', name='第二位', groups='base.group_user')
+        self.channel.user_ids += other
+        with self._online(False):
+            self.assertEqual(self._vals(previous_operator_id=other.partner_id.id)['livechat_operator_id'],
+                             other.partner_id.id)
+
+    def test_online_operator_is_unchanged(self):
+        with self._online():
+            self.assertFalse(self.channel._ai_serves_offline())
+            self.assertEqual(self._vals()['livechat_operator_id'], self.operator.id)
+
+    def test_hidden_as_before(self):
+        """Switch off, AI off, AI not usable, or no operator at all: Odoo's own behaviour."""
+        for prepare in (lambda c: c.write({'ai_answer_offline': False}),
+                        lambda c: c.write({'ai_enabled': False}),
+                        # as after a problem no form stops (the key removed in SQL, a neutralized copy)
+                        lambda c: self.env.cr.execute("UPDATE im_livechat_ai_connection SET active = FALSE"),
+                        lambda c: c.write({'user_ids': [(5,)]})):
+            with self.env.cr.savepoint() as savepoint, self._online(False):
+                self.env.flush_all()
+                prepare(self.channel)
+                self.env.flush_all()
+                self.env.invalidate_all()
+                self.assertFalse(self.channel._ai_serves_offline())
+                self.assertFalse(self._vals())
+                self.assertFalse(self.channel.get_livechat_info()['available'])
+                savepoint.rollback()
+                self.env.invalidate_all()
+
+    def test_widget_is_loaded(self):
+        with self._online(False):
+            info = self.channel.get_livechat_info()
+        self.assertTrue(info['available'])
+        self.assertEqual(info['options']['channel_id'], self.channel.id)
+        self.assertTrue(info['options']['default_username'])
+
+    def test_chatbot_script_still_finds_nobody(self):
+        with self._online(False):
+            self.assertFalse(self.channel._get_operator())
+
+    def test_keyword_asks_for_contact_details(self):
+        with self._online(False), patch(POST, return_value=_ok('可以，請問公司名稱？')) as post:
+            self._guest_post('我要真人客服')
+            job = self._jobs()
+            self.assertEqual(job.kind, 'handoff')
+            job._run_job(commit=False)
+            self.assertFalse(post.called)
+            self.assertIn(self.channel._ai_offline_handoff_message_text(self.session._ai_visitor_lang()),
+                          self._bot_messages()[-1].body.replace('<br>', '\n'))
+            self.assertFalse(self.session._ai_is_paused())
+            self.assertEqual(job.handoff_source, 'keyword')
+            told = self._odoobot_chat_messages(self.operator)
+            self.assertEqual(len(told), 1)
+            # the visitor goes on: the AI answers at once
+            self._guest_post('王小明 0912345678')
+            self._jobs()[-1]._run_job(commit=False)
+            self.assertTrue(post.called)
+            self.assertIn('請問公司名稱', self._bot_messages()[-1].body)
+            # asked again: the message again, no second notification
+            self._guest_post('真人客服')
+            self._jobs()[-1]._run_job(commit=False)
+            self.assertEqual(self._jobs()[-1].state, 'done')
+            self.assertEqual(self._odoobot_chat_messages(self.operator), told)
+
+    def test_backend_handoff_offline(self):
+        with self._online(False), patch(POST, return_value=_ok('我請同事協助您。\n[[handoff]]')):
+            self._guest_post('我想找你們主管談')
+            job = self._jobs()
+            job._run_job(commit=False)
+        bodies = self._bot_messages().mapped('body')
+        self.assertEqual(len(bodies), 2)
+        self.assertIn('我請同事協助您', bodies[0])
+        self.assertFalse(self.session._ai_is_paused())
+        self.assertEqual(job.handoff_source, 'backend')
+        self.assertEqual(len(self._odoobot_chat_messages(self.operator)), 1)
+
+    def test_keyword_online_waits_as_before(self):
+        with self._online():
+            self._guest_post('我要真人客服')
+            self._jobs()._run_job(commit=False)
+        self.assertTrue(self.session._ai_is_paused())
+        self.assertIn(self.channel._ai_handoff_message_text(self.session._ai_visitor_lang()), self._bot_messages()[-1].body)
+
+    def test_switch_off_waits_as_before(self):
+        self.channel.ai_answer_offline = False
+        with self._online(False):
+            self._guest_post('我要真人客服')
+        self.assertTrue(self.session._ai_is_paused())
+
+    def test_bot_api_has_built_in_keywords(self):
+        self.channel.ai_handoff_keywords = False
+        self.assertFalse(self.channel._ai_is_handoff_request('我要找真人'))
+        self.channel.ai_enabled = False
+        self.channel.ai_assistant_id.connection_id = make_connection(self.env, name='Bot', backend_type='bot_api')
+        self.assertTrue(self.channel._ai_is_handoff_request('我要找真人'))
+        self.assertEqual(len(self.channel._ai_handoff_keyword_list()), len(HANDOFF_KEYWORDS_1_1_0.split(',')))
+        self.channel.ai_handoff_keywords = '主管'
+        self.assertFalse(self.channel._ai_is_handoff_request('我要找真人'))
+
+    def test_default_texts_follow_the_language(self):
+        self.env['res.lang']._activate_lang('zh_TW')
+        self.env['ir.module.module'].search([('name', '=', 'im_livechat_ai')])._update_translations('zh_TW')
+        self.env.company.partner_id.lang = 'zh_TW'
+        self.channel.write({'ai_welcome_message': DEFAULT_WELCOME_MESSAGE,
+                            'ai_handoff_message': DEFAULT_HANDOFF_MESSAGE,
+                            'ai_offline_handoff_message': 'Own text'})
+        self.assertIn('找真人', self.channel.with_context(lang='zh_TW')._get_channel_infos()['default_message'])
+        self.assertIn('客服', self.channel._ai_handoff_message_text('zh_TW'))
+        self.assertEqual(self.channel._ai_offline_handoff_message_text('zh_TW'), 'Own text')
+        self.env['im_livechat.channel']._ai_localize_default_texts()
+        self.assertIn('找真人', self.channel.ai_welcome_message)
+        self.assertEqual(self.channel.ai_offline_handoff_message, 'Own text')
+        self.assertEqual(self.channel._ai_handoff_message_text('en_US'), DEFAULT_HANDOFF_MESSAGE)
+        self.channel.ai_offline_handoff_message = False
+        self.assertEqual(self.channel._ai_offline_handoff_message_text('en_US'), DEFAULT_OFFLINE_HANDOFF_MESSAGE)
+
+
+@tagged('post_install', '-at_install')
+class TestAnswerOfflineHttp(HttpCase):
+
+    def test_button_and_conversation(self):
+        operator = new_test_user(self.env, login='offline_http', groups='base.group_user')
+        channel = self.env['im_livechat.channel'].create({'name': 'Offline HTTP', 'user_ids': [(6, 0, operator.ids)]})
+        init = lambda: self.make_jsonrpc_request('/im_livechat/init', {'channel_id': channel.id})  # noqa: E731
+        self.assertFalse(init()['available_for_me'])
+        set_ai(channel, {'ai_backend_type': 'openai', 'ai_endpoint_url': 'https://litellm.test/v1',
+                         'ai_api_token': 'dummy', 'ai_model': 'm'})
+        channel.ai_enabled = True
+        self.assertTrue(init()['available_for_me'])
+        session = self.make_jsonrpc_request('/im_livechat/get_session', {
+            'channel_id': channel.id, 'anonymous_name': 'Visitor'})
+        self.assertEqual(session['discuss.channel'][0]['operator']['id'], operator.partner_id.id)
+        rule = self.env['im_livechat.channel.rule'].create({
+            'channel_id': channel.id, 'action': 'hide_button', 'regex_url': '/'})
+        self.assertFalse(self.make_jsonrpc_request(
+            '/im_livechat/init', {'channel_id': channel.id}, headers={'Referer': self.base_url() + '/'},
+        )['available_for_me'])
+        rule.unlink()

@@ -40,6 +40,7 @@ Flow:
 
 import logging
 import os
+import random
 import threading
 import time
 import zlib
@@ -117,6 +118,8 @@ MONITOR_STALE_MINUTES = 5
 # starts at the alert: one alert per flood or outage, not one per visitor
 # message; the visitor still gets the error message every time.
 FAILURE_ALERT_MINUTES = ALERT_WINDOW_MINUTES
+# Tries of the operator notification of a handoff (see _notify_handoff)
+NOTIFY_ATTEMPTS = 4
 # Note of a reply job skipped by the gate when it ran (contract 3.5)
 BLOCKED_AT_RUN_NOTE = 'the AI assistant cannot answer (checked when the job ran): no backend call or no reply'
 # Who decided a handoff (im_livechat.ai.job.handoff_source)
@@ -939,11 +942,11 @@ class LivechatAiJob(models.Model):
             self._finish('skipped', 'the AI is off')
             commit_step()
             return
+        # an operator who posts at this moment: their pause is seen, or comes after ours
+        self._lock_session_row()
         if not session._ai_is_paused() and channel._ai_serves_offline():
             self._process_offline_handoff(commit_step, HANDOFF_KEYWORD)
             return
-        # an operator who posts at this moment: their pause is seen, or comes after ours
-        self._lock_session_row()
         if not session._ai_is_paused():
             # Nobody was online when the visitor wrote, an operator is now: wait for them, as the message says.
             session._ai_pause(minutes=channel._ai_wait_minutes(), reason=PAUSE_HANDOFF)
@@ -963,8 +966,7 @@ class LivechatAiJob(models.Model):
                           'minutes; if nobody replies, the AI answers the visitor again. Please take over soon.',
                           session=name, minutes=minutes),
                     env._('Live Chat AI: the visitor asked for a human'))
-        self._notify_operators(build, notification_type='warning')
-        commit_step()
+        self._notify_handoff(build, commit_step)
 
     def _defer_newer_replies(self, until):
         """What the visitor wrote after asking for a human, before the wait began: answered when the wait
@@ -1016,8 +1018,7 @@ class LivechatAiJob(models.Model):
                           'The AI asked for their contact details and keeps answering. Please open the conversation '
                           'and get back to the visitor.', session=name),
                     env._('Live Chat AI: the visitor asked for a human'))
-        self._notify_operators(build, notification_type='warning')
-        commit_step()
+        self._notify_handoff(build, commit_step)
 
     def _add_online_operators(self):
         """A wait needs somebody who can come. The assigned operator may be away (the conversation began while
@@ -1070,8 +1071,7 @@ class LivechatAiJob(models.Model):
                              'waits %(minutes)s minutes; if nobody replies, the AI answers the visitor again. Please '
                              'take over soon.', session=name, minutes=minutes)
             return text, env._('Live Chat AI: the visitor asked for a human')
-        self._notify_operators(build, notification_type='warning')
-        commit_step()
+        self._notify_handoff(build, commit_step)
 
     def _process_notice(self, commit_step):
         """First visitor message of a handoff wait: post the waiting notice
@@ -1321,6 +1321,23 @@ class LivechatAiJob(models.Model):
         self._ai_notify(self.discuss_channel_id, self.livechat_channel_id, build,
                         notification_type=notification_type, ref='AI job %s' % self.id)
 
+    def _notify_handoff(self, build, commit_step):
+        """Tell the operators that a visitor wants a human. The caller committed the job as done, so nothing
+        runs it again: when PostgreSQL aborts this transaction (deadlock, a row another job holds too long)
+        the notification is sent again instead of being lost."""
+        for attempt in range(1, NOTIFY_ATTEMPTS + 1):
+            try:
+                self._notify_operators(build, notification_type='warning')
+                commit_step()
+                return
+            except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY as e:
+                if attempt == NOTIFY_ATTEMPTS:
+                    raise
+                _logger.info("AI job %s: the operators are notified again (%s)", self.id, type(e).__name__)
+                self.env.cr.rollback()
+                self.env.invalidate_all()
+                time.sleep(random.uniform(0.1, 0.5) * attempt)
+
     @api.model
     def _notify_blocked(self, livechat_channel, session):
         """Tell the operators once per blocked period that the AI of
@@ -1380,7 +1397,11 @@ class LivechatAiJob(models.Model):
         for partner in partners:
             by_lang.setdefault(Assistant._installed_lang(partner.lang), self.env['res.partner'])
             by_lang[Assistant._installed_lang(partner.lang)] |= partner
-        for lang, group in by_lang.items():
+        # Always the same order: jobs of different sessions that notify the same operators at the same moment
+        # lock the operators' OdooBot chats one after the other (another order would be a deadlock, and the
+        # notification of one of the visitors would be lost).
+        for lang, group in sorted(by_lang.items(), key=lambda item: item[0] or ''):
+            group = group.sorted('id')
             env = self.with_context(lang=lang).env
             text, title = build(env)
             body = Markup('%s<br/><a href="%s">%s</a>') % (text, url, env._('Open the conversation'))

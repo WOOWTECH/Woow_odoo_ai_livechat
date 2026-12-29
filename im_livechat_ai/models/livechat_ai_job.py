@@ -599,12 +599,15 @@ class LivechatAiJob(models.Model):
     @api.model
     def _next_pending_job_id(self, session_id):
         """Newest pending job of a session (older ones are superseded by it),
-        except deferred jobs that are not due yet (the cron runs those)."""
-        job = self.search([
+        except deferred jobs that are not due yet (the cron runs those). A
+        handoff goes first: no reply covers its message and operator alert."""
+        domain = [
             ('discuss_channel_id', '=', session_id),
             ('state', '=', 'pending'),
             '|', ('deferred', '=', False), ('run_after', '<=', fields.Datetime.now()),
-        ], order='id desc', limit=1)
+        ]
+        job = (self.search(domain + [('kind', '=', 'handoff')], order='id desc', limit=1)
+               or self.search(domain, order='id desc', limit=1))
         return job.id
 
     def _run_job(self, commit=True):
@@ -919,8 +922,9 @@ class LivechatAiJob(models.Model):
         commit_step()
 
     def _visitor_lang(self):
-        """Language of the visitor of this job's session ('' when unknown)."""
-        return self.discuss_channel_id._ai_visitor_lang() if self.discuss_channel_id else ''
+        """The visitor's own language, for the texts of the channel ('' when unknown:
+        the texts are then sent as stored)."""
+        return self.discuss_channel_id._ai_visitor_own_lang() if self.discuss_channel_id else ''
 
     def _process_handoff(self, commit_step):
         """Visitor asked for a human: send the handoff message once, then
@@ -938,6 +942,9 @@ class LivechatAiJob(models.Model):
         if not session._ai_is_paused() and channel._ai_serves_offline():
             self._process_offline_handoff(commit_step, HANDOFF_KEYWORD)
             return
+        if not session._ai_is_paused():
+            # Nobody was online when the visitor wrote, an operator is now: wait for them, as the message says.
+            session._ai_pause(minutes=channel._ai_wait_minutes(), reason=PAUSE_HANDOFF)
         message = channel._create_bot_message(self.env, session,
                                               channel._ai_handoff_message_text(self._visitor_lang()))
         self.write({'handoff_source': HANDOFF_KEYWORD})
@@ -958,19 +965,25 @@ class LivechatAiJob(models.Model):
     def _process_offline_handoff(self, commit_step, source, reason=None):
         """The visitor asked for a human while no operator is online
         (18.0.2.4.0): ask for contact details, keep the AI answering (no
-        pause) and tell the operators, who read it when they are back. A
-        visitor who asks again within the wait minutes gets the message again,
-        the operators no second notification."""
+        pause) and tell every operator of the channel, who read it when they
+        are back. They join the conversation: Odoo shows a conversation to its
+        members (and to Live Chat managers) only, so without that nobody but
+        the assigned operator could answer. A visitor who asks again within
+        the wait minutes gets the message again, the operators no second
+        notification."""
         channel = self.livechat_channel_id
         session = self.discuss_channel_id
         minutes = channel._ai_wait_minutes()
+        # alert_sent: the window starts at the last notification, not at the last request
         told = bool(self.sudo().search_count([
             ('discuss_channel_id', '=', session.id), ('id', '!=', self.id), ('handoff_source', '!=', False),
+            ('alert_sent', '=', True),
             ('finished_at', '>=', fields.Datetime.now() - timedelta(minutes=minutes)),
         ], limit=1))
         message = channel._create_bot_message(self.env, session,
                                               channel._ai_offline_handoff_message_text(self._visitor_lang()))
-        self.write({'handoff_source': source, 'handoff_reason': reason or False})
+        self.write({'handoff_source': source, 'handoff_reason': reason or False, 'alert_sent': not told})
+        self._add_channel_operators()
         self._finish('done', False, reply_message=message)
         self._supersede_older()
         commit_step()
@@ -985,6 +998,14 @@ class LivechatAiJob(models.Model):
                     env._('Live Chat AI: the visitor asked for a human'))
         self._notify_operators(build, notification_type='warning')
         commit_step()
+
+    def _add_channel_operators(self):
+        """The internal operators of the Live Chat channel join the conversation (see _process_offline_handoff)."""
+        session = self.discuss_channel_id.sudo()
+        operators = self.livechat_channel_id.sudo().user_ids.filtered(lambda user: user.active and not user.share)
+        missing = operators.filtered(lambda user: user.partner_id not in session.channel_member_ids.partner_id)
+        if missing:
+            session._add_members(users=missing, post_joined_message=False)
 
     def _process_backend_handoff(self, commit_step, posted, reason=None):
         """The backend's answer asked for a human ([[handoff]] or n8n
@@ -1160,9 +1181,11 @@ class LivechatAiJob(models.Model):
         return True
 
     def _has_newer_job(self):
+        """A newer job answers this job's message too. A handoff does not (its pause, if any, is checked apart)."""
         return bool(self.search_count([
             ('discuss_channel_id', '=', self.discuss_channel_id.id),
             ('id', '>', self.id),
+            ('kind', '!=', 'handoff'),
         ], limit=1))
 
     def _bot_partner_ids(self):
@@ -1189,12 +1212,18 @@ class LivechatAiJob(models.Model):
 
     def _supersede_older(self):
         """Older unfinished jobs of the session are covered by this answer.
-        Safe: the session lock is held, so none of them is being processed."""
-        older = self.search([
+        Safe: the session lock is held, so none of them is being processed.
+        A handoff the visitor asked for is covered by another handoff only: a
+        reply does not replace its message and the operator alert (while no
+        operator is online there is no pause, so replies go on)."""
+        domain = [
             ('discuss_channel_id', '=', self.discuss_channel_id.id),
             ('id', '<', self.id),
             ('state', 'in', ('pending', 'running')),
-        ])
+        ]
+        if not self.handoff_source:
+            domain.append(('kind', '!=', 'handoff'))
+        older = self.search(domain)
         if older:
             older.write({
                 'state': 'skipped',

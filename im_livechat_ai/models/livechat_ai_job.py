@@ -942,9 +942,13 @@ class LivechatAiJob(models.Model):
         if not session._ai_is_paused() and channel._ai_serves_offline():
             self._process_offline_handoff(commit_step, HANDOFF_KEYWORD)
             return
+        # an operator who posts at this moment: their pause is seen, or comes after ours
+        self._lock_session_row()
         if not session._ai_is_paused():
             # Nobody was online when the visitor wrote, an operator is now: wait for them, as the message says.
             session._ai_pause(minutes=channel._ai_wait_minutes(), reason=PAUSE_HANDOFF)
+            self._defer_newer_replies(session.ai_paused_until)
+        self._add_online_operators()
         message = channel._create_bot_message(self.env, session,
                                               channel._ai_handoff_message_text(self._visitor_lang()))
         self.write({'handoff_source': HANDOFF_KEYWORD})
@@ -962,14 +966,27 @@ class LivechatAiJob(models.Model):
         self._notify_operators(build, notification_type='warning')
         commit_step()
 
-    def _process_offline_handoff(self, commit_step, source, reason=None):
+    def _defer_newer_replies(self, until):
+        """What the visitor wrote after asking for a human, before the wait began: answered when the wait
+        ends, like a message written during it (the newest job answers them all)."""
+        newer = self.search([
+            ('discuss_channel_id', '=', self.discuss_channel_id.id), ('id', '>', self.id),
+            ('kind', '=', 'reply'), ('state', '=', 'pending'),
+        ], order='id desc')
+        if newer:
+            newer[0].write({'deferred': True, 'run_after': until})
+            newer[1:]._finish_covered()
+            self._trigger_recovery_cron(until + timedelta(seconds=DEFERRED_TRIGGER_DELAY_SECONDS))
+
+    def _process_offline_handoff(self, commit_step, source, reason=None, posted=None):
         """The visitor asked for a human while no operator is online
         (18.0.2.4.0): ask for contact details, keep the AI answering (no
         pause) and tell every operator of the channel, who read it when they
         are back. They join the conversation: Odoo shows a conversation to its
         members (and to Live Chat managers) only, so without that nobody but
         the assigned operator could answer. A visitor who asks again within
-        the wait minutes gets the message again, the operators no second
+        the wait minutes gets the message again (not when the backend answered
+        with a text of its own, `posted`), the operators no second
         notification."""
         channel = self.livechat_channel_id
         session = self.discuss_channel_id
@@ -980,10 +997,13 @@ class LivechatAiJob(models.Model):
             ('alert_sent', '=', True),
             ('finished_at', '>=', fields.Datetime.now() - timedelta(minutes=minutes)),
         ], limit=1))
-        message = channel._create_bot_message(self.env, session,
-                                              channel._ai_offline_handoff_message_text(self._visitor_lang()))
+        if told and posted:
+            message = posted[0]
+        else:
+            message = channel._create_bot_message(self.env, session,
+                                                  channel._ai_offline_handoff_message_text(self._visitor_lang()))
         self.write({'handoff_source': source, 'handoff_reason': reason or False, 'alert_sent': not told})
-        self._add_channel_operators()
+        self._add_operators(channel.sudo().user_ids)
         self._finish('done', False, reply_message=message)
         self._supersede_older()
         commit_step()
@@ -999,11 +1019,19 @@ class LivechatAiJob(models.Model):
         self._notify_operators(build, notification_type='warning')
         commit_step()
 
-    def _add_channel_operators(self):
-        """The internal operators of the Live Chat channel join the conversation (see _process_offline_handoff)."""
+    def _add_online_operators(self):
+        """A wait needs somebody who can come. The assigned operator may be away (the conversation began while
+        nobody was online, or they left): the operators online now join and are notified too."""
+        online = self.livechat_channel_id.sudo().available_operator_ids
+        if not online.partner_id & self.discuss_channel_id.sudo().channel_member_ids.partner_id:
+            self._add_operators(online)
+
+    def _add_operators(self, users):
+        """The internal ones of `users` join the conversation: only its members (and Live Chat managers) can
+        open it, and _ai_recipients notifies them."""
         session = self.discuss_channel_id.sudo()
-        operators = self.livechat_channel_id.sudo().user_ids.filtered(lambda user: user.active and not user.share)
-        missing = operators.filtered(lambda user: user.partner_id not in session.channel_member_ids.partner_id)
+        members = session.channel_member_ids.partner_id
+        missing = users.filtered(lambda user: user.active and not user.share and user.partner_id not in members)
         if missing:
             session._add_members(users=missing, post_joined_message=False)
 
@@ -1018,13 +1046,14 @@ class LivechatAiJob(models.Model):
         channel = self.livechat_channel_id
         session = self.discuss_channel_id
         if channel._ai_serves_offline():
-            self._process_offline_handoff(commit_step, HANDOFF_BACKEND, reason=reason)
+            self._process_offline_handoff(commit_step, HANDOFF_BACKEND, reason=reason, posted=posted)
             return
         if not posted:
             posted = [channel._create_bot_message(self.env, session,
                                                   channel._ai_handoff_message_text(self._visitor_lang()))]
         minutes = channel._ai_wait_minutes()
         session._ai_pause(minutes=minutes, reason=PAUSE_HANDOFF)
+        self._add_online_operators()
         self.write({'handoff_source': HANDOFF_BACKEND, 'handoff_reason': reason or False})
         self._finish('done', False, reply_message=posted[0])
         self._supersede_older()
@@ -1215,7 +1244,9 @@ class LivechatAiJob(models.Model):
         Safe: the session lock is held, so none of them is being processed.
         A handoff the visitor asked for is covered by another handoff only: a
         reply does not replace its message and the operator alert (while no
-        operator is online there is no pause, so replies go on)."""
+        operator is online there is no pause, so replies go on). For the same
+        reason a handoff without a pause covers no reply: the question the
+        visitor asked before it is still answered."""
         domain = [
             ('discuss_channel_id', '=', self.discuss_channel_id.id),
             ('id', '<', self.id),
@@ -1223,9 +1254,13 @@ class LivechatAiJob(models.Model):
         ]
         if not self.handoff_source:
             domain.append(('kind', '!=', 'handoff'))
-        older = self.search(domain)
-        if older:
-            older.write({
+        elif self.kind == 'handoff' and not self.discuss_channel_id._ai_is_paused():
+            domain.append(('kind', '=', 'handoff'))
+        self.search(domain)._finish_covered()
+
+    def _finish_covered(self):
+        if self:
+            self.write({
                 'state': 'skipped',
                 'finished_at': fields.Datetime.now(),
                 'error': 'covered by a newer job',

@@ -889,10 +889,10 @@ class ImLivechatChannel(models.Model):
         administrator wrote is sent as written; an empty field and a default
         text nobody changed (English, or its translation in an installed
         language) are the default in `lang`. Without `lang` (the visitor's
-        language is unknown) the text is sent as stored, and the default of an
-        empty field is in the site's language."""
+        language is unknown) the text is sent as stored; an empty field and
+        the untouched English default are the default in the site's language."""
         if not lang:
-            if (stored or '').strip():
+            if (stored or '').strip() not in ('', default):
                 return stored
             lang = self.env['im_livechat.ai.assistant']._site_lang()
         env = self._ai_lang_env(lang)

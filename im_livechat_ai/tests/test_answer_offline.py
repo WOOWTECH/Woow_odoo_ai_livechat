@@ -133,6 +133,9 @@ class TestAnswerOffline(OfflineCase):
                                groups='base.group_user,im_livechat.im_livechat_group_user')
         share = self.portal_user
         self.channel.user_ids += second + share
+        # as in a real session: the visitor is a member before any operator joins
+        guest = self.env['mail.guest'].create({'name': 'Website Visitor'})
+        self.session.channel_member_ids = [(0, 0, {'guest_id': guest.id})]
         with self._online(False):
             self.assertFalse(self.env['discuss.channel'].with_user(second).search([('id', '=', self.session.id)]))
             self._guest_post('我要真人客服')

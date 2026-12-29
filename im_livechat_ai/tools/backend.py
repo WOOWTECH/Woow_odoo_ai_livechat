@@ -20,6 +20,7 @@ from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 BACKEND_OPENAI = 'openai'  # technical value of LiteLLM (the OpenAI chat-completions protocol)
 BACKEND_N8N = 'n8n'
+BACKEND_BOT_API = 'bot_api'  # the Bot API of a woowtechbot / MausBot server (contract 3.15, tools/bot_api.py)
 
 # The current time of a request (contract 3.6, 3.7): English day names, and the one line of the LiteLLM system
 # message (literal protocol text, never translated).

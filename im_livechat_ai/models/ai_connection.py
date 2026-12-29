@@ -26,6 +26,7 @@ shared with those modules.
 """
 
 import logging
+import uuid
 
 import requests
 
@@ -34,6 +35,7 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools import sql
 
 from ..tools.backend import (
+    BACKEND_BOT_API,
     BACKEND_N8N,
     BACKEND_OPENAI,
     endpoint_origin,
@@ -42,6 +44,7 @@ from ..tools.backend import (
     n8n_signature_headers,
     normalize_openai_url,
 )
+from ..tools.bot_api import BOT_API_DEFAULT_TIMEOUT, bot_api_url_ok
 
 _logger = logging.getLogger(__name__)
 
@@ -68,7 +71,16 @@ LEGACY_TOKEN_COLUMN = 'ai_api_token_secret'
 NO_IN_USE_CHECK = 'im_livechat_ai_no_in_use_check'
 
 
+# Backends an administrator must tick "Safe for Customers" for (contract 3.3): what they do with a customer's
+# words is decided outside Odoo (an n8n workflow, a bot's own settings).
+UNVETTED_BACKENDS = (BACKEND_N8N, BACKEND_BOT_API)
+# Backends that authenticate with the key (Authorization: Bearer): not ready without one.
+KEY_BACKENDS = (BACKEND_OPENAI, BACKEND_BOT_API)
+
+
 def default_timeout(backend_type):
+    if backend_type == BACKEND_BOT_API:
+        return BOT_API_DEFAULT_TIMEOUT
     return N8N_DEFAULT_TIMEOUT if backend_type == BACKEND_N8N else LITELLM_DEFAULT_TIMEOUT
 
 
@@ -82,22 +94,27 @@ class LivechatAiConnection(models.Model):
     description = fields.Text(string='Description',
                               help='For administrators: what this backend is and who runs it.')
     backend_type = fields.Selection(
-        [(BACKEND_OPENAI, 'LiteLLM (OpenAI compatible)'), (BACKEND_N8N, 'n8n webhook')],
+        [(BACKEND_OPENAI, 'LiteLLM (OpenAI compatible)'), (BACKEND_N8N, 'n8n webhook'),
+         (BACKEND_BOT_API, 'woowtechbot / MausBot (Bot API)')],
         string='Backend', required=True, default=BACKEND_OPENAI,
         help='LiteLLM: Odoo sends the conversation to /v1/chat/completions and posts the answer; it never sends '
              'tools, so the connection is chat-only. n8n: Odoo sends the conversation to a webhook; what the '
-             'workflow does (data lookups, tools, memory) is up to the workflow.',
+             'workflow does (data lookups, tools, memory) is up to the workflow. woowtechbot / MausBot: one bot '
+             'of that server answers through its Bot API; the bot keeps the conversation, and its own '
+             'instructions, memory and model decide the answer (the system prompt of the AI assistant is not sent).',
     )
     endpoint_url = fields.Char(
         string='Endpoint URL',
         help='LiteLLM: the base URL ending in /v1 (…/chat/completions is added). n8n: the full production '
-             'webhook URL (a Chat Trigger: …/webhook/<id>/chat). Must be https, except localhost and '
-             '*.svc.cluster.local.',
+             'webhook URL (a Chat Trigger: …/webhook/<id>/chat). woowtechbot / MausBot: the Bot API address the '
+             'bot\'s settings show (…/hooks/api/bots/<bot id>/messages); one connection is one bot. Must be https, '
+             'except localhost and *.svc.cluster.local.',
     )
     api_key = fields.Char(
         string='API Key', compute='_compute_api_key', inverse='_inverse_api_key', store=False, copy=False,
         help='LiteLLM (required): sent as "Authorization: Bearer" (a LiteLLM virtual key: rate limits are set '
-             'there). n8n (optional): the signing secret of the X-Woow-Signature HMAC (never sent); without '
+             'there). woowtechbot / MausBot (required): the bak_… key of the bot\'s Bot API, sent the same way; '
+             'never use a key marked "Acts as me" for customers. n8n (optional): the signing secret of the X-Woow-Signature HMAC (never sent); without '
              'one requests are not signed, e.g. for a public n8n Chat Trigger. Leave empty to keep the current '
              'key; the saved key is never shown again. Changing the endpoint host or the backend type removes '
              'the saved key, so it is never sent to another server: enter it again.',
@@ -110,7 +127,7 @@ class LivechatAiConnection(models.Model):
         string='Timeout (seconds)', default=LITELLM_DEFAULT_TIMEOUT,
         help='Time for one answer, retries included (10-300 seconds). Each call waits at most the time left for '
              'the backend, after at most 10 seconds to connect; a backend that keeps sending bytes slowly can take '
-             'longer. New connections: 45 seconds for LiteLLM, 120 seconds for n8n. Live Chat replies are not '
+             'longer. New connections: 45 seconds for LiteLLM, 120 seconds for n8n and woowtechbot / MausBot. Live Chat replies are not '
              'streamed: the visitor gets the whole answer, or the error message when the time is up. A timed-out '
              'call is never retried.')
     max_retries = fields.Integer(
@@ -135,7 +152,10 @@ class LivechatAiConnection(models.Model):
         string='Safe for Customers', copy=False,
         help='LiteLLM connections are chat-only (Odoo sends the conversation, never tools): always safe. n8n: '
              'tick it only after checking that the workflow looks up no company data, calls no tools and keeps '
-             'no memory across conversations; it is cleared when the endpoint URL or the backend type changes. '
+             'no memory across conversations; woowtechbot / MausBot: tick it only after checking in the bot\'s settings '
+             'that the key does not act as the bot\'s owner ("Acts as me" is off) and that the bot\'s instructions '
+             'and memory hold nothing a customer may not read; it is cleared when the endpoint URL or the backend '
+             'type changes. '
              'Live Chat visitors are mostly anonymous customers: a channel whose AI assistant uses a connection '
              'that is not safe shows a warning.')
     legacy_migrated = fields.Boolean(
@@ -259,8 +279,13 @@ class LivechatAiConnection(models.Model):
         elif not endpoint_url_allowed(url):
             reasons.append(_('The endpoint URL is not allowed: it must use https (plain http is only allowed '
                              'for localhost and *.svc.cluster.local).'))
+        elif self.backend_type == BACKEND_BOT_API and not bot_api_url_ok(url):
+            reasons.append(_('The endpoint URL is not a Bot API address: copy it from the Bot API section of the '
+                             'bot\'s settings (it ends with /hooks/api/bots/<bot id>/messages).'))
         if self.backend_type == BACKEND_OPENAI and not has_key:
             reasons.append(_('Set the API key: LiteLLM connections need one.'))
+        if self.backend_type == BACKEND_BOT_API and not has_key:
+            reasons.append(_('Set the API key: the bak_… key of the bot\'s Bot API.'))
         if self.backend_type == BACKEND_OPENAI and not (self.model or '').strip():
             reasons.append(_('Set the model: LiteLLM picks the deployment by its name.'))
         return reasons
@@ -399,8 +424,9 @@ class LivechatAiConnection(models.Model):
         # the form's default_get already filled in the LiteLLM default: swap it while
         # it is still the other backend's default
         for connection in self:
-            if connection.backend_type == BACKEND_N8N and connection.timeout_seconds == LITELLM_DEFAULT_TIMEOUT:
-                connection.timeout_seconds = N8N_DEFAULT_TIMEOUT
+            # (the n8n and Bot API defaults are the same number)
+            if connection.backend_type in UNVETTED_BACKENDS and connection.timeout_seconds == LITELLM_DEFAULT_TIMEOUT:
+                connection.timeout_seconds = default_timeout(connection.backend_type)
             elif connection.backend_type == BACKEND_OPENAI and connection.timeout_seconds == N8N_DEFAULT_TIMEOUT:
                 connection.timeout_seconds = LITELLM_DEFAULT_TIMEOUT
 
@@ -456,10 +482,10 @@ class LivechatAiConnection(models.Model):
             connection._set_api_key(False)
             _logger.warning("Live chat AI connection %s: saved API key removed because the endpoint host or the "
                             "backend type changed (user %s)", connection.id, self.env.uid)
-        unsafe = unsafe.filtered(lambda c: c.backend_type == BACKEND_N8N)
+        unsafe = unsafe.filtered(lambda c: c.backend_type in UNVETTED_BACKENDS)
         if unsafe:
             unsafe.write({'customer_safe': False})
-            _logger.warning("Live chat AI connection(s) %s: no longer safe for customers (the n8n workflow URL or "
+            _logger.warning("Live chat AI connection(s) %s: no longer safe for customers (the endpoint URL or "
                             "the backend type changed; user %s)", unsafe.ids, self.env.uid)
         if erase:
             # Turning content logging off also erases what was captured.
@@ -492,8 +518,13 @@ class LivechatAiConnection(models.Model):
         (when known), "connection": …, "action": "loadPreviousSession",
         "sessionId": …}``, signed only when a signing secret is set (a Chat
         Trigger answers loadPreviousSession without running the agent; any HTTP
-        200 is a success). Redirects are never followed; only the HTTP status
-        and a short sentence are shown, never the upstream answer."""
+        200 is a success). woowtechbot / MausBot (contract 3.15): ``GET
+        {endpoint}?thread=<a new UUID>`` with the key; the bot's server answers
+        HTTP 404 with a JSON object when the key is valid, the Bot API is on and
+        the bot's AI can take calls: that is the success (no model runs, no
+        thread is made, the call is not counted in the key's limit). Redirects
+        are never followed; only the HTTP status and a short sentence are
+        shown, never the upstream answer."""
         self.ensure_one()
         self._check_admin()
         connection = self.sudo()
@@ -504,15 +535,19 @@ class LivechatAiConnection(models.Model):
         status, kind = None, 'danger'
         if not endpoint and connection.backend_type == BACKEND_N8N:
             message = _('Set the endpoint URL first.')
-        elif not endpoint or (connection.backend_type == BACKEND_OPENAI and not api_key):
+        elif not endpoint or (connection.backend_type in KEY_BACKENDS and not api_key):
             message = _('Set the endpoint URL and the API key first.')
         elif not endpoint_url_allowed(endpoint):
             message = _('The endpoint URL must use https (plain http is only allowed for localhost '
                         'and *.svc.cluster.local).')
         elif connection.backend_type == BACKEND_OPENAI and not model:
             message = _('Set the LiteLLM model name first.')
+        elif connection.backend_type == BACKEND_BOT_API and not bot_api_url_ok(endpoint):
+            message = _('The endpoint URL is not a Bot API address: copy it from the Bot API section of the '
+                        'bot\'s settings (it ends with /hooks/api/bots/<bot id>/messages).')
         else:
             models_list = None
+            bot_api_on = False
             try:
                 if connection.backend_type == BACKEND_OPENAI:
                     response = requests.get(normalize_openai_url(endpoint) + '/models',
@@ -525,6 +560,15 @@ class LivechatAiConnection(models.Model):
                                            if isinstance(item, dict)]
                         except Exception:  # noqa: BLE001 - an unparsable list is a plain success
                             models_list = None
+                elif connection.backend_type == BACKEND_BOT_API:
+                    response = requests.get(endpoint, params={'thread': str(uuid.uuid4())},
+                                            headers={'Authorization': 'Bearer %s' % api_key},
+                                            timeout=(CONNECT_TIMEOUT, TEST_TIMEOUT), allow_redirects=False)
+                    if response.status_code == 404:
+                        try:
+                            bot_api_on = isinstance(response.json(), dict)
+                        except Exception:  # noqa: BLE001 - another server's 404 page: not a Bot API
+                            bot_api_on = False
                 else:
                     ping = {'event': 'ping'}
                     if channel:
@@ -551,7 +595,24 @@ class LivechatAiConnection(models.Model):
                 message = _('The backend did not answer within %s seconds.', TEST_TIMEOUT)
             except requests.RequestException:
                 message = _('Could not connect to the backend. Check the URL and the network policy.')
-            if status is not None:
+            if status is not None and connection.backend_type == BACKEND_BOT_API:
+                if bot_api_on:
+                    kind = 'success'
+                    message = _('Connection OK: the key is valid and the Bot API is on.')
+                elif status == 401:
+                    message = _('The bot\'s server refused the key (HTTP %s). Make a new key in the Bot API section '
+                                'of the bot\'s settings and enter it here.', status)
+                elif status == 403:
+                    message = _('The Bot API is off for this bot, or the AI the bot uses cannot take Bot API calls '
+                                '(HTTP %s). Check the Bot API section of the bot\'s settings.', status)
+                elif status == 404:
+                    message = _('Endpoint not found (HTTP %s). Check the URL.', status)
+                elif 300 <= status < 400:
+                    message = _('The backend answered with a redirect (HTTP %s): enter the final URL, '
+                                'redirects are not followed.', status)
+                else:
+                    message = _('The backend answered HTTP %s.', status)
+            elif status is not None:
                 if status == 200:
                     kind = 'success'
                     message = _('Connection OK (HTTP %s).', status)

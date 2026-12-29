@@ -25,6 +25,7 @@ from datetime import timedelta
 from odoo import api, fields, models, tools
 from odoo.exceptions import AccessError, UserError, ValidationError
 
+from ..tools.backend import BACKEND_BOT_API
 from .ai_connection import NO_IN_USE_CHECK, READINESS_OK, SYSTEM_GROUP
 
 _logger = logging.getLogger(__name__)
@@ -86,7 +87,11 @@ class LivechatAiAssistant(models.Model):
 
     # --- Persona (system administrators only) ---
     system_prompt = fields.Text(string='System Prompt', groups=SYSTEM_GROUP,
-                                help='Optional. Leave empty to let the backend decide the role.')
+                                help='Optional. Leave empty to let the backend decide the role. Not sent to a '
+                                     'woowtechbot / MausBot connection: the bot answers from its own instructions.')
+    prompt_not_sent = fields.Boolean(
+        string='System Prompt Not Sent', compute='_compute_prompt_not_sent', groups=SYSTEM_GROUP,
+        help='The AI connection is a woowtechbot / MausBot bot (Bot API): the system prompt is not sent.')
     max_history = fields.Integer(string='History Messages', default=DEFAULT_MAX_HISTORY, groups=SYSTEM_GROUP,
                                  help='Most recent messages of the conversation sent as context (1-200).')
     error_message = fields.Text(
@@ -142,6 +147,12 @@ class LivechatAiAssistant(models.Model):
         # sudo: im_livechat.ai.connection - only system administrators read connections
         for assistant in self:
             assistant.customer_safe = bool(assistant.sudo().connection_id.customer_safe)
+
+    @api.depends('connection_id', 'connection_id.backend_type')
+    def _compute_prompt_not_sent(self):
+        # contract 3.15: a Bot API backend treats every text it gets as data, so the prompt is never sent
+        for assistant in self:
+            assistant.prompt_not_sent = assistant.sudo().connection_id.backend_type == BACKEND_BOT_API
 
     def _search_customer_safe(self, operator, value):
         if operator not in ('=', '!=') or not isinstance(value, bool):

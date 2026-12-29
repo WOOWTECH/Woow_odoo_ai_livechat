@@ -1,11 +1,13 @@
-# AI products contract, version 1.4
+# AI products contract, version 1.5
 
-- **Version:** v1.4, 2026-11-29. It replaces v1.3, which replaced v1.2, v1.1 and v1. The rules of v1 stay; v1.1 states
+- **Version:** v1.5, 2026-12-29. It replaces v1.4, which replaced v1.3, v1.2, v1.1 and v1. The rules of v1 stay; v1.1 states
   rules that v1's fixtures only implied, adds the speaker label (3.14) and the run-time gate (3.5), and its checks
   prove more; v1.2 adds the rule that rows created for a post get explicit values only (3.5, check 14); v1.3 adds
   the current time (3.6, 3.7), removes a speaker label a model copies into its answer (3.14), lets a turn go on
   when the model cannot read a file (3.7, check 15), and extends the explicit-values rule to `ir.default` rows
-  (3.5, check 14); v1.4 removes a line of a chat template that a model writes at the end of its answer (3.14).
+  (3.5, check 14); v1.4 removes a line of a chat template that a model writes at the end of its answer (3.14);
+  v1.5 adds a third backend, the Bot API of a woowtechbot or MausBot server (3.3, 3.15, check 16). The n8n and
+  LiteLLM rules are unchanged.
 - **Products:**
   - Discuss AI (`woow_ai_contact`);
   - Project AI (`woow_ai_task`);
@@ -17,8 +19,11 @@ The three products are separate. Each keeps its own runtime core and ships on it
 ## 1. Decisions this contract implements
 
 - **Three cores, three downloads.** Live Chat AI is upgraded in place. It is not merged into another core and not retired.
-- **n8n or LiteLLM only.** The stored backend key `openai` stays, labelled 「LiteLLM（OpenAI 相容）」.
-- **A LiteLLM connection is always 「可給客戶使用」**, the same in the three products.
+- **n8n, LiteLLM or the Bot API.** The stored backend key `openai` stays, labelled 「LiteLLM（OpenAI 相容）」. The Bot
+  API (stored key `bot_api`) lets a bot of a woowtechbot or MausBot server answer: the bot keeps the
+  conversation, the persona and the model (3.15).
+- **A LiteLLM connection is always 「可給客戶使用」**, the same in the three products. An n8n or Bot API connection is
+  not, until a system administrator ticks it.
 - **Two layers.** 「AI 連線」 (connection) is for system administrators only. 「AI 助理」 (assistant) uses a connection.
 - **Live Chat assistants.**
   - A system administrator ticks 「可用在 Live Chat」 on an assistant. Live Chat managers can pick only those assistants.
@@ -66,10 +71,12 @@ The three products are separate. Each keeps its own runtime core and ships on it
 | Speaker label before a person's text (3.14) | no | yes: `[<name>] ` in the internal chat, `[客戶 <name>] `, `[負責同事 <name>] ` and `[其他 <name>] ` in the customer chat | no |
 | Conversation events in the n8n `events` | none | none | yes |
 | Job fields: state, runs, start, error | `state`, `run_count`, `started_at`, `error` | `state`, `run_count`, `started_at`, `error` | `state`, `attempts`, `started_at`, `error` |
+| Bot API thread fields on `discuss.channel` (3.15): thread, key, message, replies | `woow_ai_bot_thread`, `woow_ai_bot_thread_key`, `woow_ai_bot_thread_message_id`, `woow_ai_bot_thread_reply_ids` | `woow_project_ai_bot_thread`, `woow_project_ai_bot_thread_key`, `woow_project_ai_bot_thread_message_id`, `woow_project_ai_bot_thread_reply_ids` | `ai_bot_thread`, `ai_bot_thread_key`, `ai_bot_thread_message_id`, `ai_bot_thread_reply_ids` |
 
 **Test values.** `requests.json` ("products") holds the values of this table that the tests use, per module:
 `surface_type`, `session_prefix`, `text_only`, `streams`, `identity_block`, `link_policy`, `speaker_label` and
-`events`; check 7 compares the product's test class with them. It also names the job fields check 14 forges.
+`events`; check 7 compares the product's test class with them. It also names the job fields check 14 forges, and
+the Bot API thread fields check 16 reads (`bot_thread_fields`).
 
 **About the `contact` key.** It means different things in Discuss AI and Live Chat. New n8n workflows read `assistant`.
 
@@ -108,14 +115,14 @@ Every product uses these field names. The zh_TW labels are in 3.11.
 | Field | Rule |
 |---|---|
 | `name`, `description`, `active` | — |
-| `backend_type` | `openai` (LiteLLM) or `n8n`. Default `openai`; required. |
-| `endpoint_url` | https only. Plain http is allowed only for localhost, 127.0.0.1, ::1 and `*.svc.cluster.local`. LiteLLM: the base URL ending in /v1. n8n: the full production URL. |
+| `backend_type` | `openai` (LiteLLM), `n8n` or `bot_api` (the Bot API of a woowtechbot or MausBot server, 3.15). Default `openai`; required. |
+| `endpoint_url` | https only. Plain http is allowed only for localhost, 127.0.0.1, ::1 and `*.svc.cluster.local`. LiteLLM: the base URL ending in /v1. n8n: the full production URL. Bot API: the address the bot's settings show, `…/hooks/api/bots/<bot id>/messages`; one connection is one bot. |
 | `api_key`, `api_key_set` | Write-only (see below). |
-| `model` | LiteLLM: needed to be ready. A connection without one is blocked and Test Connection refuses it, but it is not a required field: the form saves it. n8n: not used. |
+| `model` | LiteLLM: needed to be ready. A connection without one is blocked and Test Connection refuses it, but it is not a required field: the form saves it. n8n and Bot API: not used. |
 | `timeout_seconds` | The total time for one answer, retries included. |
-| `openai_stream` | LiteLLM only. Discuss AI and Project AI stream by default: SSE with `stream_options.include_usage`, and the call fails after 30 s without a byte. Live Chat does not stream. |
+| `openai_stream` | LiteLLM only (a Bot API answer is never streamed). Discuss AI and Project AI stream by default: SSE with `stream_options.include_usage`, and the call fails after 30 s without a byte. Live Chat does not stream. |
 | `max_retries` | 0 to 2, default 1 (see below). |
-| `document_mode` | `file` (default) or `link`. |
+| `document_mode` | `file` (default) or `link`. Not used by a Bot API connection: it gets the names of files only (3.15). |
 | `download_domains`, `max_download_mb` | Products that attach reply files: the hosts files are downloaded from, and 1 to 100 MB per file (default 20). |
 | `log_payload` | For debugging only. Stored content is redacted (no base64). It is erased when the flag is turned off. |
 | `customer_safe` | Stored Boolean (see below). |
@@ -123,9 +130,9 @@ Every product uses these field names. The zh_TW labels are in 3.11.
 
 **Timeout limits.**
 - Discuss AI and Project AI allow 5 to 3600 s, default 300.
-  - A new n8n connection defaults to 120 s, in `create()` and in the form.
-  - An n8n answer waits at most 300 s.
-- A product may cap the timeout lower and keep its own defaults. Live Chat allows 10 to 300 s, with defaults of 45 s (LiteLLM) and 120 s (n8n).
+  - A new n8n or Bot API connection defaults to 120 s, in `create()` and in the form.
+  - An n8n or Bot API answer waits at most 300 s.
+- A product may cap the timeout lower and keep its own defaults. Live Chat allows 10 to 300 s, with defaults of 45 s (LiteLLM) and 120 s (n8n, Bot API).
 - Long n8n workflows should use an in-cluster URL, or answer `{"skip": true}` at once and push the reply.
 
 **`customer_safe`.**
@@ -135,16 +142,21 @@ Every product uses these field names. The zh_TW labels are in 3.11.
   - an explicit `write` of `customer_safe = False` on a LiteLLM connection raises a ValidationError (the
     constraint);
   - the form's onchange shows True as soon as the type is LiteLLM.
-- n8n is False until a system administrator ticks it. It is cleared when the backend type or the endpoint URL changes.
+- n8n and Bot API are False until a system administrator ticks it. It is cleared when the backend type or the endpoint URL changes.
+- Bot API: the administrator ticks it after checking, in the bot's own settings, that the key does not act as the
+  bot's owner (「Acts as me」 is off) and that the bot's instructions and memory hold nothing a customer may not
+  read. A key that acts as the owner gives whoever writes in the conversation the bot's full tools; the Bot API
+  does not tell a caller which kind of key it holds, so a product cannot check this itself.
 
 **`readiness`.**
 - It is `ok` or `blocked`, and it is searchable.
-- A connection is blocked when it is archived, has no URL, or (LiteLLM) has no key or no model.
+- A connection is blocked when it is archived, has no URL, (LiteLLM) has no key or no model, or (Bot API) has no
+  key or a URL whose path is not `…/hooks/api/bots/<bot id>/messages`.
 - `readiness_reason` is made of fixed sentences, never a URL or a key.
 
 **`api_key`.**
 - It is a compute/inverse field over the SQL-only column `api_key_secret`. Only administrators may set it.
-- LiteLLM: needed to be ready (like `model`), sent as `Authorization: Bearer`.
+- LiteLLM and Bot API: needed to be ready (like `model` for LiteLLM), sent as `Authorization: Bearer`.
 - n8n: an optional signing secret, which is never sent.
 - The key is dropped when the scheme, host, port or backend type changes. A 「移除 API 金鑰」 button removes it. It is never copied.
 - Logs say only that the key was updated or removed, and by whom (ids only).
@@ -152,18 +164,19 @@ Every product uses these field names. The zh_TW labels are in 3.11.
 **Retries.**
 - A call is retried in two cases only:
   - the request was not sent (connection refused, unknown host, connect timeout);
-  - the backend answered HTTP 429 or 503.
+  - the backend answered HTTP 429 or 503 (a Bot API backend: also the HTTP 409 of 3.15 that carries no `status`).
 - The waits are 3 s, then 10 s. A retry never starts when its wait would reach the answer's deadline.
 - A call is never retried after:
   - a read timeout;
   - a reset after the request was sent;
   - any other answer, 401, 502 and 504 included.
 - Redirects are never followed: a 3xx answer is `http_error`.
-- The same rules apply to both backends.
+- The same rules apply to every backend.
 
 **Test Connection** (administrators only).
 - LiteLLM: `GET {endpoint_url}/models` with the Bearer key.
 - n8n: the ping (3.6).
+- Bot API: the GET of 3.15, which runs no model.
 - Connect timeout 10 s, read timeout 15 s, no redirects.
 - It shows the HTTP status and one fixed sentence, never the upstream body.
 
@@ -172,7 +185,7 @@ Every product uses these field names. The zh_TW labels are in 3.11.
 - `name`, `description`, `image` (the bot partner follows it), `active`, `sequence`.
 - `partner_id`: the bot partner, created automatically. It stays archived unless the product lists it.
 - `connection_id`: required, administrators only.
-- `system_prompt`: optional.
+- `system_prompt`: optional. A Bot API connection never sends it (3.15): the form says so.
 - `max_history`: 1 to 200, default 50.
 - `error_message`:
   - Empty means the default of 3.8.
@@ -420,7 +433,7 @@ customer that the shop is open on a day it is closed.
 ### 3.9 Logs, usage, secrets
 
 **Call log.** One row per request the product builds (its 3.3 retries stay in that row; each fallback request of
-3.7 is a new row), and one per push.
+3.7 is a new row; the POSTs and polls of one Bot API turn are one request, 3.15), and one per push.
 - `status`: `ok`, `http_error`, `timeout`, `invalid_response` or `error`.
 - Also: HTTP status, duration, error, tokens, assistant, connection, conversation, job, surface type and scope.
 - `error` is at most 300 characters: a fixed text or the exception type name. It is never the exception text or the upstream body.
@@ -430,7 +443,7 @@ customer that the shop is open on a day it is closed.
 **Usage.** One permanent row per assistant, connection, surface, scope (plus tab, where a product has tabs) and UTC month.
 - Columns: `replies_ok`, `replies_failed`, and prompt, completion and total tokens.
 - All columns are stored, and one SQL upsert writes them.
-- n8n reports no tokens, so 0 is recorded.
+- n8n and the Bot API report no tokens, so 0 is recorded.
 - A push is counted after its commit.
 - Usage is a reference for invoicing by hand, never a limit.
 
@@ -454,6 +467,9 @@ Each product ships `data/neutralize.sql`. It is not listed in the manifest: Odoo
   - `active = FALSE`;
   - `customer_safe = (backend_type = 'openai')`.
 - **Assistants:** `push_key_hash` and `push_key_hint` are set to NULL.
+- **Conversations:** the Bot API thread fields of 3.1 are set to NULL on `discuss_channel`, guarded by an
+  `information_schema` check of that table. A copy must never continue the threads of the original, also after an
+  administrator enters the same URL and key again.
 - **Legacy data:** every old table or column that still holds a URL or a key is cleared.
 - **The on/off switches of the surfaces are kept**, for example Live Chat's `ai_enabled` and Discuss AI's direct chats. Inactive connections without a URL and a key already stop every call.
 
@@ -464,7 +480,7 @@ Where Odoo 18 has its own term, that term is used: 配置 (Configuration), 討�
 | English source | zh_TW |
 |---|---|
 | AI Connection(s) / AI Assistant(s) | AI 連線 / AI 助理 |
-| Backend / LiteLLM (OpenAI compatible) / n8n webhook | 後端 / LiteLLM（OpenAI 相容） / n8n webhook |
+| Backend / LiteLLM (OpenAI compatible) / n8n webhook / woowtechbot / MausBot (Bot API) | 後端 / LiteLLM（OpenAI 相容） / n8n webhook / woowtechbot／MausBot（Bot API） |
 | Endpoint URL | 後端網址 (後端主機 in messages) |
 | API Key / Signing Secret / API Key Configured / Remove API Key | API 金鑰 / 簽章金鑰 / 已設定 API 金鑰 / 移除 API 金鑰 |
 | Model / Timeout (seconds) / Stream Replies / Retries | 模型 / 逾時（秒） / 串流回覆 / 重試次數 |
@@ -472,7 +488,7 @@ Where Odoo 18 has its own term, that term is used: 配置 (Configuration), 討�
 | Download Domains / Max File Size (MB) / Log Request Content | 下載網域白名單 / 檔案大小上限（MB） / 記錄請求內容 |
 | Safe for Customers / Available in Live Chat | 可給客戶使用 / 可用在 Live Chat |
 | Readiness / Ready / Blocked / `<strong>Not ready:</strong>` / Readiness Details / Ready to use. | 上線檢查 / 可以使用 / 未就緒 / `<strong>未就緒：</strong>` / 檢查結果 / 可以使用。 |
-| Test Connection / Connection OK (HTTP %s). | 測試連線 / 連線正常（HTTP %s）。 |
+| Test Connection / Connection OK (HTTP %s). / Connection OK: the key is valid and the Bot API is on. | 測試連線 / 連線正常（HTTP %s）。 / 連線正常：金鑰有效，Bot API 已開啟。 |
 | System Prompt / History Messages / Welcome Message / Error Message | 系統提示詞 / 歷史訊息數 / 歡迎訊息 / 錯誤訊息 |
 | Sorry, I cannot answer right now. Please try again later. | 抱歉，我現在無法回覆，請稍後再試。 |
 | You do not have permission to use this AI assistant. | 您沒有使用這個 AI 助理的權限。 |
@@ -571,6 +587,152 @@ The other sections stay as each repository has them. Protocol details live in `d
     before or after the marker is removed too.
 - A new source of such text needs a reviewer's check (section 4, item 9).
 
+### 3.15 Bot API wire format
+
+A Bot API connection lets one bot of a woowtechbot or MausBot server answer (OpenMausBot's "Bot API": one address
+and one `bak_…` key per bot). The bot keeps the conversation in a thread of its own and answers from its own
+instructions and memory.
+
+**What lives in the bot.** The persona, the model and the rules of an answer are the bot's.
+- The assistant's `system_prompt` is never sent. The Bot API hands every text it receives to its model as data from
+  outside, never as an instruction, so a prompt sent there would not act as one.
+- `model`, `openai_stream`, `document_mode`, `download_domains` and `max_download_mb` are not used.
+- The current time is not sent: the bot adds its own.
+- Through the Bot API the bot's model gets none of the bot's tools. A key marked 「Acts as me」 in the bot's settings
+  lifts that limit: such a key must never be used for customers (3.3, `customer_safe`).
+
+**Request.** `POST endpoint_url` with `Content-Type: application/json` and `Authorization: Bearer <key>`. The body is
+compact UTF-8 JSON bytes, built and sent as in 3.6 (`data=<bytes>`), with these keys in this order:
+
+| Key | Value |
+|---|---|
+| `message` | the text (below): at most 20,000 UTF-16 code units |
+| `thread` | the conversation's thread; left out when it has none |
+| `wait` | whole seconds the bot may hold the request before it answers "working": the whole seconds left before the answer's deadline minus 1, at least 1 and at most 50 |
+
+The read timeout of the POST is `wait` plus 10 s, and never past the deadline. Redirects are never followed.
+
+**The thread of a conversation.** The conversation stores four values (the fields of 3.1):
+- *thread*: the thread id the bot answered with;
+- *key*: `<connection id>:<first 16 hex digits of the SHA-256 of endpoint_url>`, the connection and bot the thread
+  belongs to;
+- *message*: an id of the conversation's messages. Every message up to it was given to the bot in a turn whose
+  answer was posted (or is such an answer): nothing up to it is ever sent again;
+- *replies*: the ids, greater than *message*, of the messages the bot's answers were posted as (a text: the ids
+  separated by commas). An answer can be posted after a newer question was written, so its id can be greater than
+  that of a question the bot was not given yet: the bot's own answers are remembered one by one, never by moving
+  *message* past them.
+
+Rules:
+- A stored thread is used only while its key is the key of the assistant's connection. With another connection or
+  another URL the turn starts a new thread.
+- **Accepted.** When the bot has accepted the message (an HTTP 200 with a thread, or an HTTP 202 that carries a
+  thread), *thread* and *key* are stored. In a thread the conversation did not have before, *message* becomes 0
+  and *replies* is emptied; in the thread it had, they stay as they are. This is written when the exchange ends,
+  whatever its outcome, and committed before the answer is posted.
+- **Posted.** Only a posted answer moves *message*: it becomes the id of the message that was answered, unless it
+  is already greater; the id of the posted message is added to *replies*, and ids that are not greater than
+  *message* are dropped from *replies*. A turn that ends in a handoff without a text of the bot counts as posted,
+  without a reply id.
+- So a message stays "to be given" until an answer that had it is posted. When a turn's answer is never posted (a
+  newer message superseded the turn, somebody took the conversation over, the gate closed, the turn failed or
+  timed out while the bot worked), its message, and the earlier messages it carried, are given to the bot again as
+  earlier messages of the next turn (below), as long as they are still in the history window and fit the length
+  limit. The bot may have them in its thread already, with an answer nobody saw; it gets them again and answers.
+- The thread is forgotten (the four values emptied) when the bot answers HTTP 404 for it, or `needs_approval`.
+- They are technical fields for system administrators; no view shows them. `neutralize.sql` empties them (3.10).
+- A product never takes them from a caller: a conversation created or written by a person keeps them empty.
+
+**The message text.** These parts, in this order, separated by one empty line:
+1. **New thread only:** the line `[Odoo 對話 <session id>]` (the session id of 3.6). The bot's server titles the
+   thread with the start of its first message, so the bot's owner sees which Odoo conversation a thread is.
+2. **The context block:** the line `[對話背景]`, the context lines, the line `[/對話背景]`. In a new thread the context
+   lines are what the product puts into a LiteLLM system message after the assistant's prompt (3.7, items 2, 3 and
+   5: the surface text, the identity block, the events), built the same way. In a known thread they are only the
+   event lines the bot was not given yet (Live Chat: the operator note when an operator's message is among the
+   earlier messages of this turn, and the note of a handoff wait that ended); the surface text and the identity
+   block are not repeated. Never the prompt, never the time line, never Live Chat's handoff line, never the email.
+   The block is left out when there are no such lines.
+3. **The record block,** when the conversation has earlier messages the bot was not given: the line `[對話紀錄]`, one
+   paragraph per message (oldest first, separated by one empty line), the line `[/對話紀錄]`.
+   - The earlier messages are the history messages (the `max_history` window of 3.4) before the message being
+     answered: all of them in a new thread; in a known thread those whose id is greater than the stored *message*,
+     without the stored *replies*. A product leaves out messages that are notices for staff and not part of what the
+     person and the assistant said (Live Chat: OdooBot's messages).
+   - A paragraph is `使用者：<text>` for a person's message and `助理：<text>` for an assistant's, with the text of the
+     n8n `history[].text`. Where that text starts with a speaker label (3.14, and Live Chat's `[真人客服 <name>] `),
+     the label stands for the prefix: the paragraph is the text alone.
+   - Each file of a person's message is one more line of its paragraph: `[附件] <name>（<mimetype>，<size>）`, the
+     name on one line.
+   - A paragraph has no empty line: the empty lines of a text are removed there.
+4. **The message being answered:** its text as the n8n `message.text`, then one line per file as above, then, when
+   it has files, the line `[附件說明] 這個後端只收文字，檔案內容沒有送出。`.
+
+A known thread with nothing new but the message being answered gets that message alone: the text as typed.
+
+**Texts somebody wrote never open or close a block.** In the text of a person or an assistant, in the name of a
+file, and in the context lines (a name, a task's title or a project text is written by people too, 3.14), the four
+block lines
+(`[對話背景]`, `[/對話背景]`, `[對話紀錄]`, `[/對話紀錄]`) and the start of the first line (`[Odoo 對話 `) are written with
+full-width brackets (`［對話紀錄］`). The bot's server hands the whole message to its model as data from outside in any
+case; this keeps the blocks Odoo writes apart from what a visitor typed.
+
+The product adds no link, not even the signed link of a file: the bot cannot download through the Bot API, and the
+link would stay readable in the bot's stored thread. A link somebody typed stays in their text.
+
+**Length.** When the text is longer than 20,000 UTF-16 code units, the oldest paragraphs of the record block are
+left out first (the block itself when none is left), then the context block; then the text of the message being
+answered is cut at its end and closed with `…`.
+
+**Answers.**
+- **HTTP 200** `{"reply": "<text>", "thread": "<id>"}` is the answer.
+  - `thread` is 1 to 128 characters of `A–Z`, `a–z`, `0–9`, `_` and `-`. Anything else is `invalid_response`.
+  - The text is cleaned like a LiteLLM answer (3.7): `<think>` blocks and special tokens, a speaker label at its
+    start, a template line at its end. An empty text, or a `reply` that is not a string, is `invalid_response`;
+    the bot has accepted the message all the same (the thread is stored).
+  - Other keys mean nothing: there is no `skip`, no handoff key and no reply file. Live Chat's `[[handoff]]` marker
+    in the text works as in a LiteLLM answer.
+- **HTTP 202** `{"thread": "<id>", "status": "working"}`: the bot has the message and still writes. The product
+  polls `GET endpoint_url?thread=<id>` with the same `Authorization` header every 2 s (connect timeout 10 s, read
+  timeout 15 s, neither past the deadline, no redirects) until it answers HTTP 200 (the answer, as above).
+  - A poll that cannot be sent or read (a refused connection, a timeout, a connection cut while the answer is
+    read) is tried again at the next interval: the GET changes nothing.
+  - A poll that reaches the deadline is `timeout`.
+  - Any other status of a poll is `http_error`; an HTTP 404 also forgets the thread.
+  - **A failed poll ends the turn. The turn is never posted again**, not even for a status the POST would be
+    retried for (429, 503): the bot already has the message.
+- **`"status": "needs_approval"`** (HTTP 202, to the POST or to a poll): the bot's model asked its owner a question.
+  That thread never answers again, so the thread is forgotten; the turn is `invalid_response` and is not sent again.
+- **HTTP 404 to a POST that carried a thread** (the bot was reinstalled, or its data removed): the thread is
+  forgotten and the same turn is sent again at once as a new thread (parts 1 to 4), once.
+- **HTTP 409 with `"status": "working"` to a POST that carried a thread** (the answer of an earlier turn is still
+  being written): the product polls as above until the thread no longer works, then posts again, once.
+  - The thread no longer works when the poll answers HTTP 200 (the late answer of the earlier turn, which is never
+    posted) or HTTP 502 (the earlier turn failed).
+  - When that poll ends with HTTP 404 or `needs_approval`, the thread is forgotten and the turn is sent as a new
+    thread. A thread stuck on a question to its owner is found this way: every POST to it is a 409.
+  - A second 409 with `"status": "working"` is `http_error` and is not retried.
+- **One request.** The POSTs and polls of one turn are one request in the sense of 3.3 and 3.9: they share the
+  answer's deadline, `max_retries` does not count them, and they write one call log row, with the last HTTP status
+  received.
+- **Retries (3.3).** A POST that was not sent, HTTP 429 and HTTP 503 to a POST are retried; so is an HTTP 409 that
+  carries no `status` (the bot is at the limit of conversations it may run). Every other status is `http_error`
+  and is not retried: 400, 401, 403, 404 for a new thread, 502.
+- **Any other body** is `invalid_response`: one that is not JSON or not an object, an HTTP 202 without a thread or
+  with another `status`.
+- **Tokens.** The Bot API reports none: 0 is recorded (3.9).
+
+**Test Connection.** `GET endpoint_url?thread=<a new UUID>` with the `Authorization` header, the timeouts of 3.3,
+no redirects. The bot's server answers HTTP 404 with a JSON object when the key is valid, the Bot API is on for the
+bot and the bot's AI can take Bot API calls: that is the success, shown as 「連線正常：金鑰有效，Bot API 已開啟。」. No model
+runs, no thread is made, and the call does not count in the key's per-minute limit. Every other answer is a
+failure, shown as the HTTP status and one fixed sentence (401: the key is not valid; 403: the Bot API is off for
+this bot, or the bot's AI cannot take Bot API calls).
+
+**Limits of the bot's server** (OpenMausBot 0.1.169; they are the server's, a product does not enforce them): a key
+takes 10 messages a minute (polls are not counted), a message is at most 20,000 characters, and a server runs a
+fixed number of turns at once for all its bots. A product treats what comes back as above.
+
 ## 4. Keeping the products aligned
 
 - **One contract and one fixture set per version.**
@@ -596,15 +758,15 @@ The other sections stay as each repository has them. Protocol details live in `d
 ## 5. Contract tests
 
 **Where the tests live.**
-- The package's `harness.py` holds the fifteen checks.
+- The package's `harness.py` holds the sixteen checks.
 - Each product's own `tests/test_contract.py` provides the glue:
   - the class attributes and adapter hooks that the harness docstring describes;
-  - one wrapper per check, named `test_contract_01_answers` … `test_contract_15_file_fallback`.
+  - one wrapper per check, named `test_contract_01_answers` … `test_contract_16_bot_api`.
 - Odoo 18 collects only the test methods a class defines itself, which is why the wrappers are needed. Check 7 fails when one is missing, skipped, or does not call its check.
 - The class is tagged `post_install`, `-at_install`, `woow_ai_contract`, and imported in `tests/__init__.py`.
 - Run them at Odoo's default or info log level. Check 8 turns the `odoo` loggers to DEBUG while it runs.
 
-**The fifteen checks:**
+**The sixteen checks:**
 1. **Answers.** Every case of `answers.json` (n8n, LiteLLM, and SSE where the product streams) goes through the product's own backend call with `requests.post` mocked. The normalized result equals `expect`, or `expect_text_only` in text-only products.
 2. **Requests.** One canned conversation ("你是客服", "請問營業時間？") runs as a whole turn:
    - with n8n, signed and unsigned;
@@ -634,11 +796,11 @@ The other sections stay as each repository has them. Protocol details live in `d
      is no dynamic SQL.
    - Run over seeded records, it leaves the state of 3.10.
 7. **Sums.** `SHA256SUMS` matches the files, and `READY` holds its SHA-256. In a repository checkout
-   `docs/CONTRACT.md` is there. The product glue defines the fifteen wrappers, none skipped, each calling its
+   `docs/CONTRACT.md` is there. The product glue defines the sixteen wrappers, none skipped, each calling its
    check, and its values equal the table of 3.1.
 8. **Secrets.** Four failures (HTTP 401, a read timeout, an unexpected exception and a header error) on a LiteLLM
-   connection with a key, on a streamed one where the product streams (plus an error inside the stream), and on an
-   n8n connection whose signing secret and URL are secrets. The secrets and the upstream body appear nowhere: not
+   connection with a key, on a streamed one where the product streams (plus an error inside the stream), on an
+   n8n connection whose signing secret and URL are secrets, and on a Bot API connection with a key. The secrets and the upstream body appear nowhere: not
    in any log record at any level (Odoo's own SQL query log excepted), the call logs, the job errors or the
    messages.
 9. **customer_safe.** The rules of 3.3:
@@ -676,6 +838,29 @@ The other sections stay as each repository has them. Protocol details live in `d
     - the answer is posted;
     - the person then asks again in the same conversation: one request, without the image as a file part, with
       its line and the note (the conversation remembers).
+16. **Bot API.** The rules of 3.3 and 3.15, with `requests.post`, `requests.get` and `time.sleep` mocked:
+    - **the connection:** a new one is not 「可給客戶使用」 and waits 120 s, in `create()` and in the form; it is blocked
+      without a key and with a URL that is not a Bot API address, and ready with a URL and a key, without a model;
+      the key never comes back from `read`; 「可給客戶使用」 is cleared when the URL or the type changes;
+    - **answers:** every case of `bot_api.json` goes through the product's own backend call: the reply and its
+      cleaning, the bodies that are `invalid_response`, "working" and its polls every 2 s (a poll that cannot be
+      sent is tried again; a poll that answers HTTP 503 ends the turn after one POST), `needs_approval`, and the
+      statuses that are `http_error`. The POST of a new thread has no `thread`, starts with the first line and
+      ends with the message being answered; it never carries the system prompt, the email, a time line or a
+      link. `wait` and the timeout of the POST follow the deadline (50 and 60 s with the default 120 s; at most 9
+      and 10 s with a timeout of 10 s);
+    - **turns:** the person asks twice in one conversation: the second POST carries the thread and the text alone.
+      After an earlier turn the new thread's message has the record block: the person's message with its file
+      line, the assistant's answer, and in Live Chat the operator's message under its label. An HTTP 404 for the
+      thread sends the turn again at once as a new thread with the earlier messages. An HTTP 409 "working" is
+      polled, then the turn is posted again, and the late answer is never posted. A stored thread is emptied by
+      `needs_approval`, and the next turn starts a new thread. A thread stuck on a question to its owner (409,
+      then a poll that says `needs_approval`) is forgotten and the turn goes on as a new thread at once. A turn the
+      bot accepted and never answered (it failed while the bot worked) comes back as an earlier message of the
+      next turn, and after two such turns in a row both messages come back. A text with the block lines in it is sent with full-width brackets;
+    - **retries:** the cases of check 10, plus an HTTP 409 without a `status` (retried) and an HTTP 403 (not);
+    - **Test Connection:** one GET for a thread that is a new UUID, with the key, and no POST;
+    - **neutralize:** `data/neutralize.sql` empties the four thread fields of 3.1.
 
 **What the checks do not cover.** Each product's own suite covers these:
 - the roles of assistants, jobs, call logs and usage (3.2), beyond the connection rule of check 13;
@@ -691,16 +876,18 @@ The other sections stay as each repository has them. Protocol details live in `d
 - the name-only labels in answers (3.14), where a product uses them;
 - labels and template lines in push texts, and Live Chat's template lines around its `[[handoff]]` marker (3.14);
 - server log lines of handlers other than the backend call (3.9);
+- the Bot API beyond check 16: the context block of each product, the length limit, a timeout while the bot
+  works and the turn after it, a changed connection, and Test Connection's wording (3.15);
 - the README sections (3.12) and the upgrade rules (3.13).
 
 ## 6. Package files and digests
 
-**Copies.** The source is the `contract/v1.4/` folder of the release workspace, until a repository has merged this
+**Copies.** The source is the `contract/v1.5/` folder of the release workspace, until a repository has merged this
 version. A repository copies it byte for byte:
 - `docs/CONTRACT.md` (this file) to `docs/CONTRACT.md`;
 - `MODULE/tests/contract/` to `<module>/tests/contract/`.
 
-**SHA256SUMS** lists the files of `tests/contract/` and `../../../docs/CONTRACT.md`. `READY`, in the source folder and
+**SHA256SUMS** lists the files of `tests/contract/` (the five fixtures, `harness.py` and `__init__.py`) and `../../../docs/CONTRACT.md`. `READY`, in the source folder and
 in `tests/contract/`, holds the SHA-256 of `SHA256SUMS`; check 7 compares them.
 
 **Fixture digest** (SHA-256 of the files of `tests/contract/`):
@@ -708,8 +895,9 @@ in `tests/contract/`, holds the SHA-256 of `SHA256SUMS`; check 7 compares them.
 | File | SHA-256 |
 |---|---|
 | `__init__.py` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| `answers.json` | `cdd017cf7a0c57f67ef664228033287c3c2b6bdf3148de52a1b834e590e9ca0d` |
-| `glossary.json` | `f4e762a959ed94120613716d0eaf3bdb604da6a5d2a01c8d9c53af4df7c7fa20` |
-| `harness.py` | `aaef84107a9437cbed81f6ae0176d8e4f2c4493431fd178942614d52368d0bc0` |
-| `render.json` | `f2355cc54d52f0399dfdadfc3489a23588b22bbadd86adb8346a7096bc8f7656` |
-| `requests.json` | `fe545c67c22fac2f47402b7ca3d9926bc6c2009a09f9eed74f7047e35b643f54` |
+| `answers.json` | `ac59319fd40e9c326ef568753d387c386149971d718c4b1d2ad6c214e416a126` |
+| `bot_api.json` | `38798df3034f702b6966b97b688b68190dc87b65fc0a81479ecb9092533c542e` |
+| `glossary.json` | `91342a34f5885893fc6fe24237f244ded0105a2abca1ad632e67f1e351bd99b9` |
+| `harness.py` | `d9337e524ed161f1e0390f47581be312c4b2141a10ca1c4c7e829b3cbbb86c00` |
+| `render.json` | `ef3debfc2d8d05a72ed9142daf7dcbb5e3eea83cea8e9ea8e5f91119296d7c39` |
+| `requests.json` | `2e3c9169bd4200536dadce37c41e82070bee10eea5ceab806683856e72b0c2e0` |

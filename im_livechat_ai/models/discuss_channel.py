@@ -153,7 +153,13 @@ SESSION_AI_VALUES = {
     'ai_pause_reason': False,
     'ai_pause_notice_sent': False,
     'ai_blocked_notice_sent': False,
+    'ai_bot_thread': False,
+    'ai_bot_thread_key': False,
+    'ai_bot_thread_message_id': False,
+    'ai_bot_thread_reply_ids': False,
 }
+# The Bot API thread of a session (contract 3.15): thread, key, message, reply
+BOT_THREAD_FIELDS = ('ai_bot_thread', 'ai_bot_thread_key', 'ai_bot_thread_message_id', 'ai_bot_thread_reply_ids')
 
 # Author kinds returned by _ai_author_kind
 AUTHOR_VISITOR = 'visitor'
@@ -523,6 +529,27 @@ class DiscussChannel(models.Model):
         help='The conversation was told once that the AI cannot answer right now; cleared when the AI '
              'answers again.',
     )
+    # The Bot API thread of the conversation (contract 3.15; woowtechbot / MausBot connections). Written by this
+    # module only (sudo): whoever could set a thread id here would continue another conversation's thread.
+    ai_bot_thread = fields.Char(
+        string='Bot API Thread', readonly=True, copy=False, groups='base.group_system',
+        help='The thread in which the bot of a woowtechbot / MausBot connection keeps this conversation.',
+    )
+    ai_bot_thread_key = fields.Char(
+        string='Bot API Thread Belongs To', readonly=True, copy=False, groups='base.group_system',
+        help='The AI connection and bot address the thread belongs to: with another connection or address the '
+             'next message starts a new thread.',
+    )
+    ai_bot_thread_message_id = fields.Integer(
+        string='Bot API Thread: Answered Up To', readonly=True, copy=False, groups='base.group_system',
+        help='Every message of this conversation up to this id was given to the bot in a turn whose answer was '
+             'posted. Newer messages are sent to the bot as earlier messages.',
+    )
+    ai_bot_thread_reply_ids = fields.Char(
+        string='Bot API Thread: Answers Posted', readonly=True, copy=False, groups='base.group_system',
+        help='Ids of the messages the answers of the bot were posted as (newer than the id above), separated by '
+             'commas: they are never sent back to the bot.',
+    )
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -535,6 +562,11 @@ class DiscussChannel(models.Model):
             self = self.with_context({key: value for key, value in self.env.context.items()  # noqa: PLW0642
                                       if not key.startswith('default_ai_')})
         vals_list = [{**SESSION_AI_VALUES, **vals} for vals in vals_list]
+        if not self.env.su:
+            # the Bot API thread is never given by a caller (create() does not check the groups of a field): a
+            # thread id set here would continue another conversation's thread
+            for vals in vals_list:
+                vals.update(dict.fromkeys(BOT_THREAD_FIELDS, False))
         return super(DiscussChannel, self).create(vals_list)
 
     def _notify_thread(self, message, msg_vals=False, **kwargs):
@@ -1059,6 +1091,64 @@ class DiscussChannel(models.Model):
             'system_prompt': (livechat_channel._ai_assistant().system_prompt or '').strip(),
             'events': events,
         }
+
+    # --- The Bot API thread of the conversation (contract 3.15) ---
+
+    @staticmethod
+    def _ai_bot_reply_ids(value):
+        """The ids of ``ai_bot_thread_reply_ids`` (a text of ids separated by commas), as a set."""
+        return {int(part) for part in (value or '').split(',') if part.strip().isdigit()}
+
+    def _ai_bot_thread_state(self, key):
+        """The stored Bot API thread, when it belongs to ``key`` (bot_thread_key of the assistant's
+        connection): ``{'thread', 'message', 'replies'}``; otherwise None (the turn starts a new thread)."""
+        self.ensure_one()
+        session = self.sudo()
+        if not session.ai_bot_thread or session.ai_bot_thread_key != key:
+            return None
+        return {'thread': session.ai_bot_thread, 'message': session.ai_bot_thread_message_id or 0,
+                'replies': self._ai_bot_reply_ids(session.ai_bot_thread_reply_ids)}
+
+    def _ai_bot_thread_store(self, bot):
+        """Write what an exchange with the bot changed (tools/bot_api.py, ``bot['state']``), whatever its outcome.
+
+        The bot accepted the message: the thread and its key. In a thread the session did not have before,
+        *message* becomes 0 and *replies* is emptied; in the thread it had, they stay as they are: only a posted
+        answer moves *message* (_ai_bot_thread_posted). So a message stays "to be given" until an answer that
+        had it is posted: when a newer message supersedes the turn, an operator takes over or the turn times
+        out while the bot works, the next turn sends it again as an earlier message, and no question is lost.
+        The stored thread is no longer usable: the four values are emptied."""
+        self.ensure_one()
+        state = bot['state']
+        session = self.sudo()
+        if state.get('accepted') and state.get('thread'):
+            if session.ai_bot_thread == state['thread'] and session.ai_bot_thread_key == bot['key']:
+                return
+            vals = {'ai_bot_thread': state['thread'], 'ai_bot_thread_key': bot['key'],
+                    'ai_bot_thread_message_id': 0, 'ai_bot_thread_reply_ids': False}
+        elif state.get('forgotten'):
+            vals = dict.fromkeys(BOT_THREAD_FIELDS, False)
+        else:
+            return
+        changed = {name: value for name, value in vals.items() if (session[name] or False) != (value or False)}
+        if changed:
+            session.write(changed)
+
+    def _ai_bot_thread_posted(self, bot, message=None):
+        """The turn of ``bot`` (``{'key', 'message_id'}``, the result of _generate_ai_reply) is answered for the
+        visitor: its answer was posted as ``message`` (None: the turn ended in a handoff without a text of the
+        bot). *message* becomes the id of the answered message unless it is already greater, and the posted id
+        joins *replies*, so the bot is never sent one of its own answers back (contract 3.15)."""
+        self.ensure_one()
+        session = self.sudo()
+        if not bot or not session.ai_bot_thread or session.ai_bot_thread_key != bot['key']:
+            return
+        answered = max(session.ai_bot_thread_message_id or 0, bot['message_id'] or 0)
+        replies = self._ai_bot_reply_ids(session.ai_bot_thread_reply_ids) | ({message.id} if message else set())
+        session.write({
+            'ai_bot_thread_message_id': answered,
+            'ai_bot_thread_reply_ids': ','.join(str(reply) for reply in sorted(replies) if reply > answered) or False,
+        })
 
     # --- Visitor attachments (owner decision 39) ---
 

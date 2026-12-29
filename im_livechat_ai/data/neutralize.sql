@@ -28,3 +28,20 @@ BEGIN
         UPDATE im_livechat_channel SET ai_endpoint_url = NULL WHERE ai_endpoint_url IS NOT NULL;
     END IF;
 END $$;
+
+-- The Bot API threads of the conversations (contract 3.15): a copy never continues the threads of the original,
+-- also after an administrator enters the same address and key again.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'discuss_channel'
+                  AND column_name = 'ai_bot_thread') THEN
+        UPDATE discuss_channel
+           SET ai_bot_thread = NULL,
+               ai_bot_thread_key = NULL,
+               ai_bot_thread_message_id = NULL,
+               ai_bot_thread_reply_ids = NULL
+         WHERE ai_bot_thread IS NOT NULL OR ai_bot_thread_key IS NOT NULL
+            OR ai_bot_thread_message_id IS NOT NULL OR ai_bot_thread_reply_ids IS NOT NULL;
+    END IF;
+END $$;

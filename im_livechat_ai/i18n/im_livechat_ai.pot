@@ -2087,6 +2087,14 @@ msgstr ""
 #. odoo-python
 #: code:addons/im_livechat_ai/models/livechat_ai_job.py:0
 msgid ""
+"The visitor in conversation \"%(session)s\" asked for a human. An operator "
+"has already replied there, so the AI stays silent for now."
+msgstr ""
+
+#. module: im_livechat_ai
+#. odoo-python
+#: code:addons/im_livechat_ai/models/livechat_ai_job.py:0
+msgid ""
 "The visitor in conversation \"%(session)s\" asked for a human. The AI waits "
 "%(minutes)s minutes; if nobody replies, the AI answers the visitor again. "
 "Please take over soon."

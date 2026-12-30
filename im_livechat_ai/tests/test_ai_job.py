@@ -22,6 +22,7 @@ from odoo.addons.im_livechat_ai.models.im_livechat_channel import (
 )
 from odoo.addons.im_livechat_ai.models.livechat_ai_job import (
     CRON_TRIGGER_DELAY_SECONDS,
+    STALE_RUNNING_SECONDS,
     DEBOUNCE_SECONDS,
     LOCK_NAMESPACE,
     MAX_JOB_RUNS,
@@ -329,7 +330,8 @@ class TestJobRecovery(AiJobCase):
         self.assertEqual(self.Job._cron_recover_jobs(), 2)
         mock_thread.assert_called_once()
         self.assertIs(mock_thread.call_args.kwargs['daemon'], False)
-        self.assertEqual(mock_thread.call_args.kwargs['args'], (self.env.cr.dbname, jobs.ids))
+        self.assertEqual(mock_thread.call_args.kwargs['args'][0], self.env.cr.dbname)
+        self.assertEqual([job_id for job_id, _connection in mock_thread.call_args.kwargs['args'][1]], jobs.ids)
         self.assertEqual(jobs.mapped('state'), ['pending', 'pending'])
 
     @patch(POST)
@@ -493,8 +495,8 @@ class TestJobRecovery(AiJobCase):
             finally:
                 other.execute("SELECT pg_advisory_unlock(%s, %s)", (LOCK_NAMESPACE, self.session.id))
         mock_thread.assert_called_once()
-        self.assertEqual(mock_thread.call_args.kwargs['args'],
-                         (self.env.cr.dbname, self._jobs(other_session).ids))
+        self.assertEqual([job_id for job_id, _connection in mock_thread.call_args.kwargs['args'][1]],
+                         self._jobs(other_session).ids)
         notify.assert_not_called()
 
     def test_visitor_post_triggers_recovery_cron(self):
@@ -509,6 +511,8 @@ class TestJobRecovery(AiJobCase):
         self.assertEqual(len(triggers), 1)
         self.assertEqual(triggers.call_at, job.run_after + timedelta(seconds=CRON_TRIGGER_DELAY_SECONDS))
         self.assertGreater(CRON_TRIGGER_DELAY_SECONDS, STALE_PENDING_SECONDS)
+        self.assertGreater(CRON_TRIGGER_DELAY_SECONDS, STALE_RUNNING_SECONDS,
+                           'that cron run also finds a job whose process died while it ran')
 
     @patch(POST)
     def test_final_checks_run_with_session_row_locked(self, mock_post):

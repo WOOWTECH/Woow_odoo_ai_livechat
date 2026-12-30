@@ -28,3 +28,5 @@ from . import test_template_lines
 from . import test_bot_api
 from . import test_answer_offline
 from . import test_apps_page_texts
+from . import test_job_slots
+from . import test_full_pool

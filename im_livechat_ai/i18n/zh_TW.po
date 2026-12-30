@@ -1898,6 +1898,14 @@ msgstr "逾時必須介於 10 到 300 秒之間。"
 #. odoo-python
 #: code:addons/im_livechat_ai/models/livechat_ai_job.py:0
 msgid ""
+"The visitor in conversation \"%(session)s\" asked for a human. An operator "
+"has already replied there, so the AI stays silent for now."
+msgstr "訪客在對話「%(session)s」要求真人客服。已經有客服回覆，AI 暫時不會回答。"
+
+#. module: im_livechat_ai
+#. odoo-python
+#: code:addons/im_livechat_ai/models/livechat_ai_job.py:0
+msgid ""
 "The visitor in conversation \"%(session)s\" asked for a human. The AI waits "
 "%(minutes)s minutes; if nobody replies, the AI answers the visitor again. "
 "Please take over soon."

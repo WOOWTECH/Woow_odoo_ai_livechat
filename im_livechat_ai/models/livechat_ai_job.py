@@ -49,6 +49,7 @@ from datetime import timedelta
 
 from markupsafe import Markup
 from psycopg2.extensions import ISOLATION_LEVEL_READ_COMMITTED
+from psycopg2.pool import PoolError
 
 import odoo
 from odoo import api, fields, models, SUPERUSER_ID
@@ -75,8 +76,11 @@ STALE_PENDING_SECONDS = 30  # pending this long past run_after: the thread was l
 # Running and unlocked this long: the process died. A live run holds the
 # session's advisory lock for its whole duration, however long the backend
 # takes, and the cron skips locked sessions (_session_lock_held), so this
-# does not need to exceed MAX_RUN_SECONDS.
-STALE_RUNNING_SECONDS = 60
+# does not need to exceed MAX_RUN_SECONDS. Shorter than
+# CRON_TRIGGER_DELAY_SECONDS: the cron run triggered for a new job must already
+# find it when its process died (with 60 s that run came too early, and the
+# visitor waited for the cron's interval).
+STALE_RUNNING_SECONDS = 10
 # A generous bound of one run (18.0.1.x: every call waiting the longest
 # allowed timeout, plus the retry backoff, 3 x 300 s + 13 s, about 15 min; since
 # 18.0.2.0.0 the timeout bounds the whole answer, so a run is much shorter).
@@ -107,6 +111,12 @@ SESSION_ROW_LOCK_TIMEOUT = '15s'  # waiting for a visitor/operator transaction t
 # The recovery cron is triggered this long after a job is due, in case its
 # thread died (the cron only takes pending jobs STALE_PENDING_SECONDS late).
 CRON_TRIGGER_DELAY_SECONDS = STALE_PENDING_SECONDS + 5
+# While replies are unfinished every run of the recovery cron asks for another
+# one, due this long after it: a process may die at any moment of a long reply.
+# Not "every 30 s": an idle cron process only looks for due triggers when it wakes
+# up, every 60 to 70 s (SLEEP_INTERVAL and a few seconds, odoo/service/server.py),
+# so the next run is about a minute later. 30 s is short enough to be due by then.
+CRON_WATCH_SECONDS = 30
 # Deferred jobs: the cron is triggered this long after the end of the wait
 # (clock differences between the Odoo processes and PostgreSQL).
 DEFERRED_TRIGGER_DELAY_SECONDS = 2
@@ -126,6 +136,10 @@ BLOCKED_AT_RUN_NOTE = 'the AI assistant cannot answer (checked when the job ran)
 HANDOFF_KEYWORD = 'keyword'  # a handoff keyword in the visitor message (no backend call)
 HANDOFF_BACKEND = 'backend'  # the backend's answer ([[handoff]] / n8n "handoff": true)
 
+# Bus notification of a commit while the connection pool is full (see _commit)
+COMMIT_NOTIFY_ATTEMPTS = 50
+COMMIT_NOTIFY_WAIT = 0.1  # seconds between two tries
+
 # First key of the two-int advisory lock; the second is the discuss.channel id.
 LOCK_NAMESPACE = zlib.crc32(b'im_livechat_ai.job') & 0x7FFFFFFF
 # First key of the transaction lock around a failure alert; the second is the
@@ -133,23 +147,70 @@ LOCK_NAMESPACE = zlib.crc32(b'im_livechat_ai.job') & 0x7FFFFFFF
 ALERT_LOCK_NAMESPACE = zlib.crc32(b'im_livechat_ai.alert') & 0x7FFFFFFF
 
 
+def _config_number(key):
+    try:
+        return int(config.get(key) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _pool_size():
+    """Database connections this process may open (db_maxconn, or db_maxconn_gevent in the gevent process)."""
+    return ((getattr(odoo, 'evented', False) and _config_number('db_maxconn_gevent'))
+            or _config_number('db_maxconn') or 64)
+
+
 def job_slot_count():
     """Job threads of this process that may hold a database connection at the
-    same time: half of what the process's connection pool (db_maxconn, or
-    db_maxconn_gevent in the gevent process) leaves after the cron threads, at
-    least 1. The other half stays free for the web requests, as Odoo's own
+    same time: half of what the process's connection pool (see _pool_size)
+    leaves after the cron threads, at least 1 (slot_limits may add one for
+    handoffs). The other half stays free for the web requests, as Odoo's own
     threaded server sizes its request threads."""
-    def number(key):
-        try:
-            return int(config.get(key) or 0)
-        except (TypeError, ValueError):
-            return 0
-    pool = (getattr(odoo, 'evented', False) and number('db_maxconn_gevent')) or number('db_maxconn') or 64
-    return max(1, (pool - number('max_cron_threads')) // 2)
+    return max(1, (_pool_size() - _config_number('max_cron_threads')) // 2)
+
+
+def slot_limits():
+    """How the job slots of this process are divided: (all slots, those replies may hold together, those the
+    replies of one AI connection may hold).
+
+    - One slot is for handoffs and notices only: they make no backend call and take a moment, so slow backends,
+      however many, do not delay a request for a human from another conversation (in the same conversation it
+      waits for the running answer: one job at a time). It comes on top of job_slot_count() while
+      the jobs still use at most half of the pool (prefork: the cron threads are in processes of their own);
+      otherwise it is one of them.
+    - One connection leaves a reply slot to the others, when replies have three or more.
+    - With a single slot everything shares it."""
+    slots = job_slot_count()
+    room = (_pool_size() - (0 if _config_number('workers') else _config_number('max_cron_threads'))) // 2
+    total = max(slots, min(slots + 1, room))
+    replies = max(1, total - 1)
+    return total, replies, replies - 1 if replies > 2 else replies
 
 
 class _NoJobSlot(Exception):
     """No job slot of this process came free in time."""
+
+
+class _JobSlots:
+    """The job slots of one process (see slot_limits). The pool is the process's, whatever its databases; the
+    share of a connection is counted per database (every database numbers its connections from 1)."""
+
+    def __init__(self):
+        total, replies, self.per_connection = slot_limits()
+        self.total = threading.BoundedSemaphore(total)
+        self.replies = threading.BoundedSemaphore(replies)
+        self.shares = {}  # (database, AI connection id) -> semaphore
+        self.lock = threading.Lock()
+
+    def needed(self, connection):
+        """What a job must hold, always taken in this order (no deadlock)."""
+        if not connection:
+            return (self.total,)
+        with self.lock:
+            share = self.shares.get(connection)
+            if share is None:
+                share = self.shares[connection] = threading.BoundedSemaphore(self.per_connection)
+        return share, self.replies, self.total
 
 
 # The job slots of this process, made on first use. A forked worker makes its own
@@ -169,22 +230,29 @@ if hasattr(os, 'register_at_fork'):
 
 
 @contextmanager
-def _job_slot(timeout):
+def _job_slot(timeout, connection=None):
     """Hold one job slot of this process (taken before the job's cursor is
     opened, given back after it is closed). Raises _NoJobSlot after
-    `timeout` seconds."""
+    `timeout` seconds.
+
+    ``connection``: (database, AI connection id) of a reply; None for what
+    makes no backend call (see slot_limits)."""
     global _job_slots  # noqa: PLW0603
-    if _job_slots is None:
-        with _job_slots_lock:
-            if _job_slots is None:
-                _job_slots = threading.BoundedSemaphore(job_slot_count())
-    slots = _job_slots
-    if not slots.acquire(timeout=timeout):
-        raise _NoJobSlot()
+    with _job_slots_lock:
+        if _job_slots is None:
+            _job_slots = _JobSlots()
+        slots = _job_slots
+    end = time.monotonic() + timeout
+    held = []
     try:
+        for semaphore in slots.needed(connection):
+            if not semaphore.acquire(timeout=max(0, end - time.monotonic())):
+                raise _NoJobSlot()
+            held.append(semaphore)
         yield
     finally:
-        slots.release()
+        for semaphore in reversed(held):
+            semaphore.release()
 
 
 def _job_cursor(db_name):
@@ -201,6 +269,35 @@ def _job_cursor(db_name):
     return cr
 
 
+def _commit(env):
+    """Commit one step of a job. For the bus notifications of a commit Odoo opens
+    a second connection right after it (bus.bus: NOTIFY on "postgres"). When the
+    pool of this process has none left at that moment the step IS committed, only
+    the wake-up of the browsers failed: wait for a connection and send it, instead
+    of failing the job (it was then only run again a minute later, and what comes
+    after the step was not done)."""
+    cr = env.cr
+    cr.flush()
+    channels = set(cr.postcommit.data.get('bus.bus.channels') or ())
+    for attempt in range(COMMIT_NOTIFY_ATTEMPTS):
+        try:
+            if attempt:
+                cr.postcommit.run()
+                _logger.info("AI jobs: the connection pool of this process was full after a commit; the bus "
+                             "notification was sent at try %s (db_maxconn is small for this load)", attempt + 1)
+            else:
+                cr.commit()
+            return
+        except PoolError:
+            time.sleep(COMMIT_NOTIFY_WAIT)
+            if channels:
+                env['bus.bus']._ensure_hooks()
+                cr.postcommit.data['bus.bus.channels'].update(channels)
+    cr.postcommit.clear()
+    _logger.warning("AI jobs: no database connection was free to send a bus notification; "
+                    "open pages show the message at their next notification")
+
+
 def _seconds_until_due(db_name, job_id):
     with _job_cursor(db_name) as cr:
         env = api.Environment(cr, SUPERUSER_ID, {})
@@ -209,15 +306,16 @@ def _seconds_until_due(db_name, job_id):
 
 def _run_job_step(db_name, job_id):
     """One run of a job on its own cursor: (whether it ran, the session's
-    next pending job id)."""
+    next pending job id, the AI connection that one uses)."""
     with _job_cursor(db_name) as cr:
         env = api.Environment(cr, SUPERUSER_ID, {})
         Job = env['im_livechat.ai.job']
         session_id, ran = Job.browse(job_id)._run_job(commit=True)
-        return ran, (Job._next_pending_job_id(session_id) if ran else None)
+        next_id = Job._next_pending_job_id(session_id) if ran else None
+        return ran, next_id, Job.browse(next_id)._slot_connection_id() if next_id else None
 
 
-def _job_worker(db_name, job_id, wait=True):
+def _job_worker(db_name, job_id, wait=True, connection_id=None):
     """Run a job and then the session's newest pending job, in this thread.
 
     Used by the post-commit thread (wait=True: debounce first) and by the
@@ -239,8 +337,8 @@ def _job_worker(db_name, job_id, wait=True):
                         delay = _seconds_until_due(db_name, job_id)
                 if delay > 0:
                     time.sleep(min(delay, DEBOUNCE_SECONDS))
-            with _job_slot(timeout):
-                ran, next_id = _run_job_step(db_name, job_id)
+            with _job_slot(timeout, connection_id and (db_name, connection_id)):
+                ran, next_id, connection_id = _run_job_step(db_name, job_id)
             if not ran:
                 # Lock busy: the holder runs the newest pending job when
                 # it is done; the cron is the safety net.
@@ -255,10 +353,10 @@ def _job_worker(db_name, job_id, wait=True):
         _logger.error("Live chat AI job worker failed (job %s): %s", job_id, exception_frames(e))
 
 
-def _recovery_worker(db_name, job_ids):
-    """Recovery thread started by the cron: the session's stale jobs in order."""
-    for job_id in job_ids:
-        _job_worker(db_name, job_id, wait=False)
+def _recovery_worker(db_name, jobs):
+    """Recovery thread started by the cron: the session's stale jobs (id, AI connection id) in order."""
+    for job_id, connection_id in jobs:
+        _job_worker(db_name, job_id, wait=False, connection_id=connection_id)
 
 
 class LivechatAiJob(models.Model):
@@ -532,6 +630,7 @@ class LivechatAiJob(models.Model):
         """
         db_name = self.env.cr.dbname
         job_ids = list(self.ids)
+        connections = {job.id: job._slot_connection_id() for job in self}
 
         def start_ai_job_threads():
             for job_id in job_ids:
@@ -539,6 +638,7 @@ class LivechatAiJob(models.Model):
                     threading.Thread(
                         target=_job_worker,
                         args=(db_name, job_id),
+                        kwargs={'connection_id': connections[job_id]},
                         name=f'im_livechat_ai.job.{job_id}',
                         daemon=False,
                     ).start()
@@ -547,6 +647,14 @@ class LivechatAiJob(models.Model):
 
         start_ai_job_threads.im_livechat_ai_job_ids = job_ids
         self.env.cr.postcommit.add(start_ai_job_threads)
+
+    def _slot_connection_id(self):
+        """The AI connection whose share of the job slots this job uses (see _job_slot); None for a handoff or a
+        notice, which make no backend call."""
+        self.ensure_one()
+        if self.kind != 'reply':
+            return None
+        return self.sudo().livechat_channel_id.ai_assistant_id.connection_id.id or None
 
     # --- Per-session lock ---
 
@@ -636,7 +744,7 @@ class LivechatAiJob(models.Model):
 
         def commit_step():
             if commit:
-                cr.commit()
+                _commit(self.env)
             else:
                 self.env.flush_all()
             self.env.invalidate_all()
@@ -970,9 +1078,10 @@ class LivechatAiJob(models.Model):
         name = session.display_name
 
         def build(env):
-            return (env._('The visitor in conversation "%(session)s" asked for a human. The AI waits %(minutes)s '
-                          'minutes; if nobody replies, the AI answers the visitor again. Please take over soon.',
-                          session=name, minutes=minutes),
+            return (self._operator_replied_text(env, name)
+                    or env._('The visitor in conversation "%(session)s" asked for a human. The AI waits %(minutes)s '
+                             'minutes; if nobody replies, the AI answers the visitor again. Please take over soon.',
+                             session=name, minutes=minutes),
                     env._('Live Chat AI: the visitor asked for a human'))
         self._notify_handoff(build, commit_step)
 
@@ -1022,9 +1131,10 @@ class LivechatAiJob(models.Model):
         name = session.display_name
 
         def build(env):
-            return (env._('The visitor in conversation "%(session)s" asked for a human while no operator was online. '
-                          'The AI asked for their contact details and keeps answering. Please open the conversation '
-                          'and get back to the visitor.', session=name),
+            return (self._operator_replied_text(env, name)
+                    or env._('The visitor in conversation "%(session)s" asked for a human while no operator was '
+                             'online. The AI asked for their contact details and keeps answering. Please open the '
+                             'conversation and get back to the visitor.', session=name),
                     env._('Live Chat AI: the visitor asked for a human'))
         self._notify_handoff(build, commit_step)
 
@@ -1070,7 +1180,10 @@ class LivechatAiJob(models.Model):
         name = session.display_name
 
         def build(env):
-            if reason:
+            text = self._operator_replied_text(env, name)
+            if text:
+                pass
+            elif reason:
                 text = env._('The AI found that the visitor in conversation "%(session)s" wants a human '
                              '(%(reason)s). The AI waits %(minutes)s minutes; if nobody replies, the AI answers the '
                              'visitor again. Please take over soon.', session=name, reason=reason, minutes=minutes)
@@ -1329,6 +1442,14 @@ class LivechatAiJob(models.Model):
         self._ai_notify(self.discuss_channel_id, self.livechat_channel_id, build,
                         notification_type=notification_type, ref='AI job %s' % self.id)
 
+    def _operator_replied_text(self, env, name):
+        """The notification of a handoff once an operator has replied: the AI does not wait and nobody has to take
+        over. '' when none has. Read when the notification is written: the reply may come after the handoff."""
+        if not self.discuss_channel_id._ai_operator_took_over():
+            return ''
+        return env._('The visitor in conversation "%(session)s" asked for a human. An operator has already replied '
+                     'there, so the AI stays silent for now.', session=name)
+
     def _notify_handoff(self, build, commit_step):
         """Tell the operators that a visitor wants a human. The caller committed the job as done, so nothing
         runs it again: when PostgreSQL aborts this transaction (deadlock, a row another job holds too long)
@@ -1494,6 +1615,8 @@ class LivechatAiJob(models.Model):
         Returns:
             int: number of jobs handed over
         """
+        if commit and self.search_count([('state', 'in', ('pending', 'running')), ('deferred', '=', False)], limit=1):
+            self._trigger_recovery_cron(fields.Datetime.now() + timedelta(seconds=CRON_WATCH_SECONDS))
         jobs = self.search(self._recovery_domain(), order='id', limit=CRON_SEARCH_LIMIT)
         if not jobs:
             return 0
@@ -1531,7 +1654,7 @@ class LivechatAiJob(models.Model):
                 # cron only hands the session over to a thread.
                 threading.Thread(
                     target=_recovery_worker,
-                    args=(self.env.cr.dbname, job_ids),
+                    args=(self.env.cr.dbname, [(job.id, job._slot_connection_id()) for job in session_jobs]),
                     name=f'im_livechat_ai.recover.{job_ids[0]}',
                     daemon=False,
                 ).start()

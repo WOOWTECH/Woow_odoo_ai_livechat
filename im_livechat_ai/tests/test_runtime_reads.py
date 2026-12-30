@@ -739,7 +739,7 @@ class TestJobSlots(TransactionCase):
             with lock:
                 state['open'] -= 1
                 state['runs'].append(job_id)
-            return True, None
+            return True, None, None
 
         start = time.time()
         with patch.dict(config.options, {'db_maxconn': 4, 'max_cron_threads': 0}), \
@@ -755,7 +755,7 @@ class TestJobSlots(TransactionCase):
         self.assertEqual(sorted(state['runs']), list(range(8)), 'every job ran after waiting')
 
     def test_a_thread_that_waits_too_long_leaves_its_job_pending(self):
-        step = MagicMock(return_value=(True, None))
+        step = MagicMock(return_value=(True, None, None))
         with patch.dict(config.options, {'db_maxconn': 2, 'max_cron_threads': 0}), \
                 patch.object(jobs, '_run_job_step', step), patch.object(jobs, 'RECOVERY_SLOT_WAIT_SECONDS', 0.1), \
                 self.assertLogs(JOB_LOGGER, level=logging.INFO) as logs:

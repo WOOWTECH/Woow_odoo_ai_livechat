@@ -216,7 +216,10 @@ class TestAnswerOffline(OfflineCase):
                 self.assertEqual(self._bot_messages(), before)
                 self.assertIn('already replied', job.error)
                 self.assertTrue(self.session._ai_operator_took_over())
-                self.assertEqual(len(self._odoobot_chat_messages(self.operator)), 1)
+                told = self._odoobot_chat_messages(self.operator)
+                self.assertEqual(len(told), 1)
+                self.assertIn('already replied', told.body)
+                self.assertNotIn('take over', told.body)
                 savepoint.rollback()
                 self.env.invalidate_all()
 
@@ -231,6 +234,37 @@ class TestAnswerOffline(OfflineCase):
         self.assertEqual((job.state, job.error), ('done', False))
         self.assertTrue(job.reply_message_id)
         self.assertTrue(self.session._ai_waiting_for_human())
+        self.assertIn('take over soon', self._odoobot_chat_messages(self.operator).body)
+
+    def test_operator_who_replies_before_the_notification(self):
+        """The reply comes after the handoff was committed, before the operators are notified, for every kind."""
+        take_over = type(self.Job)._notify_handoff
+
+        def notify(job, build, commit_step):
+            self._post('您好，我是真人客服', self.operator)
+            return take_over(job, build, commit_step)
+
+        for online, text in ((True, '我要真人客服'), (False, '我要真人客服'), (True, '我想找你們主管談')):
+            with self.subTest(online=online, text=text), self.env.cr.savepoint() as savepoint:
+                with self._online(online), patch.object(type(self.Job), '_notify_handoff', notify), \
+                        patch(POST, return_value=_ok('我請同事協助您。\n[[handoff]]')):
+                    self._guest_post(text)
+                    self._jobs()._run_job(commit=False)
+                told = self._odoobot_chat_messages(self.operator)
+                self.assertEqual(len(told), 1)
+                self.assertIn('already replied', told.body)
+                savepoint.rollback()
+                self.env.invalidate_all()
+
+    def test_operator_replied_text_is_translated(self):
+        self.env['res.lang']._activate_lang('zh_TW')
+        self.env['ir.module.module'].search([('name', '=', 'im_livechat_ai')])._update_translations('zh_TW')
+        self.operator_user.lang = 'zh_TW'
+        with self._online():
+            self._guest_post('我要真人客服')
+            self._post('您好，我是真人客服', self.operator)
+            self._jobs()._run_job(commit=False)
+        self.assertIn('已經有客服回覆', self._odoobot_chat_messages(self.operator).body)
 
     def test_repeated_requests_are_announced_again_after_the_wait(self):
         with self._online(False):

@@ -722,6 +722,8 @@ class LivechatAiJob(models.Model):
         cr.execute("SELECT id FROM discuss_channel WHERE id = %s FOR NO KEY UPDATE",
                    (self.discuss_channel_id.id,))
         cr.execute("SET LOCAL lock_timeout = DEFAULT")
+        # what was read before the lock may be older than the transaction just waited for
+        self.env.invalidate_all()
 
     # --- Processing ---
 
@@ -1118,7 +1120,8 @@ class LivechatAiJob(models.Model):
         answer) is what the visitor asked for: "we have notified our team"
         would come after their reply, so it is not posted. The operators are
         notified all the same: the one who replied may not be the one
-        assigned.
+        assigned. An answer of the AI that handed over after the request did
+        all of it already: nothing is sent twice (_ai_handed_over_since).
 
         The notice and the job state are committed together, so a job that
         is not done has never posted its notice; a reply that covered the
@@ -1134,6 +1137,12 @@ class LivechatAiJob(models.Model):
             return
         # an operator who posts at this moment: their pause is seen, or comes after ours
         self._lock_session_row()
+        if self._ai_handed_over_since():
+            # Not decided by this job's own state: the claim may have overwritten the 'skipped' of that answer.
+            self._finish('skipped', 'the AI handed the conversation over after this request: the visitor got the '
+                                    'message, the operators are notified there')
+            commit_step()
+            return
         if not session._ai_is_paused() and channel._ai_serves_offline():
             self._process_offline_handoff(commit_step, HANDOFF_KEYWORD, beside_reply=beside_reply)
             return
@@ -1162,6 +1171,18 @@ class LivechatAiJob(models.Model):
                              session=name, minutes=minutes),
                     env._('Live Chat AI: the visitor asked for a human'))
         self._notify_handoff(build, commit_step)
+
+    def _ai_handed_over_since(self):
+        """True when an answer posted after this request was a handoff itself ([[handoff]]): committed together with
+        its message to the visitor, and followed by its own operator notification. Happens to a handoff that starts
+        while such an answer is being posted. Read with the session row locked."""
+        if not self.message_id:
+            return False
+        answer = self.search([
+            ('discuss_channel_id', '=', self.discuss_channel_id.id), ('kind', '=', 'reply'), ('state', '=', 'done'),
+            ('handoff_source', '=', HANDOFF_BACKEND),
+        ], order='id desc', limit=1)
+        return answer.reply_message_id.id > self.message_id.id if answer.reply_message_id else False
 
     def _defer_newer_replies(self, until):
         """What the visitor wrote after asking for a human, before the wait began: answered when the wait
@@ -1244,11 +1265,14 @@ class LivechatAiJob(models.Model):
         session = self.discuss_channel_id
         if channel._ai_serves_offline():
             if not posted:
-                # The visitor asked by keyword while this answer was being written and already has the message.
-                posted = self.search([
-                    ('discuss_channel_id', '=', session.id), ('id', '>', self.id), ('kind', '=', 'handoff'),
+                # A request by keyword was handled after the visitor wrote what is answered here: they already have
+                # the message. Compared by message, not by job id: the request may be the older job.
+                notice = self.search([
+                    ('discuss_channel_id', '=', session.id), ('kind', '=', 'handoff'),
                     ('state', '=', 'done'), ('reply_message_id', '!=', False),
                 ], order='id desc', limit=1).reply_message_id
+                if notice and self.message_id and notice.id > self.message_id.id:
+                    posted = notice
             self._process_offline_handoff(commit_step, HANDOFF_BACKEND, reason=reason, posted=posted)
             return
         if not posted:

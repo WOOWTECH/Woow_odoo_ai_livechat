@@ -303,22 +303,22 @@ msgstr ""
 
 #. module: im_livechat_ai
 #: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread
-msgid "Bot API Thread"
+msgid "Live Chat AI Bot API Thread"
 msgstr ""
 
 #. module: im_livechat_ai
 #: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_key
-msgid "Bot API Thread Belongs To"
+msgid "Live Chat AI Bot API Thread Belongs To"
 msgstr ""
 
 #. module: im_livechat_ai
 #: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_message_id
-msgid "Bot API Thread: Answered Up To"
+msgid "Live Chat AI Bot API Thread: Answered Up To"
 msgstr ""
 
 #. module: im_livechat_ai
 #: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_reply_ids
-msgid "Bot API Thread: Answers Posted"
+msgid "Live Chat AI Bot API Thread: Answers Posted"
 msgstr ""
 
 #. module: im_livechat_ai

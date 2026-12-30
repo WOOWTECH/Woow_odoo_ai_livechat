@@ -532,21 +532,21 @@ class DiscussChannel(models.Model):
     # The Bot API thread of the conversation (contract 3.15; woowtechbot / MausBot connections). Written by this
     # module only (sudo): whoever could set a thread id here would continue another conversation's thread.
     ai_bot_thread = fields.Char(
-        string='Bot API Thread', readonly=True, copy=False, groups='base.group_system',
+        string='Live Chat AI Bot API Thread', readonly=True, copy=False, groups='base.group_system',
         help='The thread in which the bot of a woowtechbot / MausBot connection keeps this conversation.',
     )
     ai_bot_thread_key = fields.Char(
-        string='Bot API Thread Belongs To', readonly=True, copy=False, groups='base.group_system',
+        string='Live Chat AI Bot API Thread Belongs To', readonly=True, copy=False, groups='base.group_system',
         help='The AI connection and bot address the thread belongs to: with another connection or address the '
              'next message starts a new thread.',
     )
     ai_bot_thread_message_id = fields.Integer(
-        string='Bot API Thread: Answered Up To', readonly=True, copy=False, groups='base.group_system',
+        string='Live Chat AI Bot API Thread: Answered Up To', readonly=True, copy=False, groups='base.group_system',
         help='Every message of this conversation up to this id was given to the bot in a turn whose answer was '
              'posted. Newer messages are sent to the bot as earlier messages.',
     )
     ai_bot_thread_reply_ids = fields.Char(
-        string='Bot API Thread: Answers Posted', readonly=True, copy=False, groups='base.group_system',
+        string='Live Chat AI Bot API Thread: Answers Posted', readonly=True, copy=False, groups='base.group_system',
         help='Ids of the messages the answers of the bot were posted as (newer than the id above), separated by '
              'commas: they are never sent back to the bot.',
     )
@@ -737,6 +737,12 @@ class DiscussChannel(models.Model):
         """True during a handoff wait that no operator answered yet."""
         self.ensure_one()
         return self._ai_is_paused() and self.sudo().ai_pause_reason == PAUSE_HANDOFF
+
+    def _ai_operator_took_over(self):
+        """True while the AI is paused because an operator replied."""
+        self.ensure_one()
+        self.invalidate_recordset(['ai_pause_reason'])
+        return self._ai_is_paused() and self.sudo().ai_pause_reason == PAUSE_OPERATOR
 
     # --- Who wrote a message (P1-1) ---
 

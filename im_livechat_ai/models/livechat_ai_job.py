@@ -932,6 +932,11 @@ class LivechatAiJob(models.Model):
     def _process_handoff(self, commit_step):
         """Visitor asked for a human: send the handoff message once, then
         notify the operators (the session was paused by the visitor post).
+        An operator who replied meanwhile (this job waited for an earlier
+        answer) is what the visitor asked for: "we have notified our team"
+        would come after their reply, so it is not posted. The operators are
+        notified all the same: the one who replied may not be the one
+        assigned.
 
         The notice and the job state are committed together, so a job that
         is not done has never posted its notice; a reply that covered the
@@ -952,10 +957,13 @@ class LivechatAiJob(models.Model):
             session._ai_pause(minutes=channel._ai_wait_minutes(), reason=PAUSE_HANDOFF)
             self._defer_newer_replies(session.ai_paused_until)
         self._add_online_operators()
-        message = channel._create_bot_message(self.env, session,
-                                              channel._ai_handoff_message_text(self._visitor_lang()))
         self.write({'handoff_source': HANDOFF_KEYWORD})
-        self._finish('done', False, reply_message=message)
+        if session._ai_operator_took_over():
+            self._finish('done', 'an operator had already replied: no handoff message, the operators are notified')
+        else:
+            message = channel._create_bot_message(self.env, session,
+                                                  channel._ai_handoff_message_text(self._visitor_lang()))
+            self._finish('done', False, reply_message=message)
         self._supersede_older()
         commit_step()
         minutes = channel._ai_wait_minutes()

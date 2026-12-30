@@ -200,6 +200,38 @@ class TestAnswerOffline(OfflineCase):
         for partner in first + assigned:
             self.assertEqual(len(self._odoobot_chat_messages(partner)), 1)
 
+    def test_operator_who_replied_first_is_not_followed_by_the_handoff_message(self):
+        """The request waits behind an earlier answer and an operator replies meanwhile: the visitor is not told
+        afterwards that the team was notified, the operators are notified all the same."""
+        for online in (False, True):
+            with self.subTest(online=online), self.env.cr.savepoint() as savepoint:
+                second = self._second_operator()
+                with self._online(online):
+                    self._guest_post('我要真人客服')
+                    job = self._jobs()[-1]
+                    self._post('您好，我是真人客服', second.partner_id)
+                    before = self._bot_messages()
+                    job._run_job(commit=False)
+                self.assertEqual((job.kind, job.state, job.handoff_source), ('handoff', 'done', 'keyword'))
+                self.assertEqual(self._bot_messages(), before)
+                self.assertIn('already replied', job.error)
+                self.assertTrue(self.session._ai_operator_took_over())
+                self.assertEqual(len(self._odoobot_chat_messages(self.operator)), 1)
+                savepoint.rollback()
+                self.env.invalidate_all()
+
+    def test_handoff_message_again_after_the_operator_pause(self):
+        """An operator's reply of an earlier, ended pause does not silence a new request."""
+        with self._online():
+            self._post('您好，我是真人客服', self.operator)
+            self.session.ai_paused_until = fields.Datetime.now() - timedelta(minutes=1)
+            self._guest_post('我要真人客服')
+            job = self._jobs()[-1]
+            job._run_job(commit=False)
+        self.assertEqual((job.state, job.error), ('done', False))
+        self.assertTrue(job.reply_message_id)
+        self.assertTrue(self.session._ai_waiting_for_human())
+
     def test_repeated_requests_are_announced_again_after_the_wait(self):
         with self._online(False):
             for minutes, count in ((0, 1), (6, 1), (12, 2)):

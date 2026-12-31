@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Contract v1.5 (docs/CONTRACT.md, section 5): the sixteen shared checks of
+"""Contract v1.6 (docs/CONTRACT.md, section 5): the sixteen shared checks of
 tests/contract/harness.py, run on Live Chat AI.
 
 Live Chat is the text-only product: whole (not streamed) LiteLLM replies, no

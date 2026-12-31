@@ -1,5 +1,5 @@
 {
- "contract": "v1.5",
+ "contract": "v1.6",
  "about": "The Bot API backend (CONTRACT.md 3.3, 3.15): the canned connection, the request rules, the texts of the message, the answer cases of one backend call (check 16) and Test Connection. In an answer case, post and get are what the mocked requests.post and requests.get do in order: answer {status, body} or {status, raw}, or raise {raise: refused | read_timeout}; expect is the normalized result; posts, gets and sleeps are what the call must have done.",
  "connection": {
   "endpoint": "https://bot.example.com/hooks/api/bots/contract-bot/messages",

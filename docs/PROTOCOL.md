@@ -1,7 +1,7 @@
 # Backend protocol (Live Chat AI)
 
-What `im_livechat_ai` 18.0.2.3.0 sends to an AI backend and what it accepts back. It implements
-[contract v1.5](CONTRACT.md) (sections 3.3 to 3.9, 3.14 and 3.15), the same wire format as Discuss AI and Project AI, with
+What `im_livechat_ai` 18.0.2.4.4 sends to an AI backend and what it accepts back. It implements
+[contract v1.6](CONTRACT.md) (sections 3.3 to 3.9, 3.14 and 3.15), the same wire format as Discuss AI and Project AI, with
 the Live Chat values of section 3.1: session id prefix `woow-ai`, `surface.type` `livechat`, whole (not
 streamed) LiteLLM replies, text-only replies, clickable links only to the site's own hosts, and no
 identity block in the system message.
@@ -29,13 +29,13 @@ Odoo only has technical queue caps:
 
 | Cap | Value |
 |---|---|
-| Replies at a time per conversation | one (an advisory lock per conversation); a newer visitor message supersedes the pending reply, which then answers all of them. A handoff the visitor asks for by keyword runs beside a reply that is still being written (one handoff at a time, a second advisory lock): the backend's late answer is dropped during the wait or after an operator's reply, and posted while nobody is online. When that answer asks for a human too, the visitor gets the handoff message and the operators the notification once |
+| Replies at a time per conversation | one (an advisory lock per conversation); a newer visitor message supersedes the pending reply, which then answers all of them. A handoff the visitor asks for by keyword runs beside a reply that is still being written (one handoff at a time, a second advisory lock; contract 3.5 item 4): the backend's late answer is dropped during the wait or after an operator's reply, and posted while nobody is online. When that answer asks for a human too, the visitor gets the handoff message and the operators the notification once |
 | Unfinished replies per Live Chat channel | 30; system parameter `im_livechat_ai.max_active_jobs` (0 turns the cap off) |
 | Unfinished replies of the whole database | 60; system parameter `im_livechat_ai.max_active_jobs_total` (0 turns the cap off): an abuse bound, whatever the processes |
 | Reply threads holding a connection, per Odoo process | half of what the process's connection pool (`db_maxconn`) leaves after the cron threads, at least 1; the other half stays free for web requests. One slot is only for handoffs and notices: an extra one while all of them stay within half of the pool (`workers` > 0), else one of these; the replies of one AI connection leave one reply slot to the others when there are three or more; a single slot is shared. A reply thread takes a slot before it opens its database cursor and waits for one holding no connection; after 5 minutes (1 minute for the recovery cron's threads) it gives up and the job stays pending for the recovery cron |
 | A message a cap refuses | no reply job; the conversation gets the blocked notice once per period, the operators one alert per period and at most one per channel in 10 minutes (its own alert: it does not hide the blocked alert), the server log a warning at most every 10 minutes |
 | Debounce | 1.5 s: rapid visitor messages get one reply |
-| Runs of one reply job | at most 3 (a run is restarted only after a crash or a restart) |
+| Runs of one reply job | at most 3 (a run is restarted only after a crash or a restart: the recovery cron takes a running job over when its lock is free, 10 s after it started) |
 | Age | a reply job older than 30 minutes is given up; the operators are alerted |
 | Failure alerts | the visitor gets the error message every time; the operators get at most one alert per kind of failure (HTTP 429, HTTP 500, a timeout, an aged-out job ...) and channel in 10 minutes, counted from that alert (jobs that fail together in several threads claim it one after the other) |
 

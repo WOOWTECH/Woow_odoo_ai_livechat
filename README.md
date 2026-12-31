@@ -17,7 +17,7 @@
 ## Table of Contents
 
 - [Three separate AI products](#three-separate-ai-products)
-- [Alignment (contract v1.5)](#alignment-contract-v15)
+- [Alignment (contract v1.6)](#alignment-contract-v16)
 - [Overview](#overview)
 - [Upgrading to 18.0.2.4.0](#upgrading-to-180240)
 - [Upgrading to 18.0.2.3.0](#upgrading-to-180230)
@@ -59,9 +59,9 @@ Since 2026-11-24 discuss AI, project AI and Live Chat AI are three separate prod
 
 Live Chat AI is upgraded in place (18.0.2.0.0). The bridge `woow_ai_contact_livechat`, which once moved Live Chat channels onto the Discuss AI core, was removed from Discuss AI in 18.0.2.1.0 and was installed on no site; this module refuses to upgrade while it is installed.
 
-## Alignment (contract v1.5)
+## Alignment (contract v1.6)
 
-The three products are configured and run the same way through one written contract, [docs/CONTRACT.md](docs/CONTRACT.md): connection and assistant fields, roles and menus, how a turn runs, the n8n, LiteLLM and Bot API wire formats, what people see, logs and usage, `neutralize.sql`, the zh_TW glossary and the upgrade rules. **This release (18.0.2.3.0) implements contract v1.5.** Live Chat is the text-only product: whole (not streamed) LiteLLM replies, no identity block in the system message, no speaker labels (the text as the person typed it), conversation events in the n8n `events`, clickable links only to the site's own hosts (contract 3.1). Since v1.3 every LiteLLM and n8n request carries the current time, a speaker label a model copies to the start of its answer is removed, and a file the model cannot read no longer makes the conversation fail (see [Upgrading to 18.0.2.1.0](#upgrading-to-180210)). Since v1.4 a template line such as `[Response]` that a model writes on the last line of its answer is removed too (see [Upgrading to 18.0.2.2.0](#upgrading-to-180220)). v1.5 adds a third backend, the Bot API of a woowtechbot or MausBot server (contract 3.3, 3.15): the bot keeps the conversation in a thread of its own, and Odoo sends only the messages since the last answered one. The LiteLLM and n8n rules are unchanged (see [Upgrading to 18.0.2.3.0](#upgrading-to-180230)).
+The three products are configured and run the same way through one written contract, [docs/CONTRACT.md](docs/CONTRACT.md): connection and assistant fields, roles and menus, how a turn runs, the n8n, LiteLLM and Bot API wire formats, what people see, logs and usage, `neutralize.sql`, the zh_TW glossary and the upgrade rules. **This release (18.0.2.4.4) implements contract v1.6.** Live Chat is the text-only product: whole (not streamed) LiteLLM replies, no identity block in the system message, no speaker labels (the text as the person typed it), conversation events in the n8n `events`, clickable links only to the site's own hosts (contract 3.1). Since v1.3 every LiteLLM and n8n request carries the current time, a speaker label a model copies to the start of its answer is removed, and a file the model cannot read no longer makes the conversation fail (see [Upgrading to 18.0.2.1.0](#upgrading-to-180210)). Since v1.4 a template line such as `[Response]` that a model writes on the last line of its answer is removed too (see [Upgrading to 18.0.2.2.0](#upgrading-to-180220)). v1.5 adds a third backend, the Bot API of a woowtechbot or MausBot server (contract 3.3, 3.15): the bot keeps the conversation in a thread of its own, and Odoo sends only the messages since the last answered one. The LiteLLM and n8n rules are unchanged (see [Upgrading to 18.0.2.3.0](#upgrading-to-180230)).
 
 The contract package is copied byte for byte into `im_livechat_ai/tests/contract/` (fixtures, the shared checks, `SHA256SUMS` and `READY`; check with `cd im_livechat_ai/tests/contract && sha256sum -c SHA256SUMS`, which CI also runs). `tests/test_contract.py` runs the sixteen contract checks against this module's own code (test tag `woow_ai_contract`). Never edit the package here: a contract change is a new contract version.
 
@@ -81,7 +81,7 @@ Two layers, as in Discuss AI and Project AI (contract 3.2):
 
 Odoo only **records, forwards and manages** the conversation: the persona, tools (product lookup, Odoo MCP, ...), moderation and permissions belong to the backend. Operators stay in control: when an operator replies, or the visitor asks for a human, the AI pauses for that conversation. There is no default URL and no default model: AI stays off until a system administrator sets up an AI connection and an AI assistant and a Live Chat manager picks the assistant. Nothing of this module appears in the Settings app.
 
-**Limits live in the LiteLLM key.** Give each Live Chat connection its own LiteLLM virtual key with requests and tokens per minute, parallel requests and a budget. A woowtechbot / MausBot server has its own limits (see [its section](#woowtechbot--mausbot-bot-api)). Odoo has no usage limit, only technical queue caps: one reply at a time per conversation, at most 30 unfinished replies per Live Chat channel (system parameter `im_livechat_ai.max_active_jobs`) and 60 for the whole database (`im_livechat_ai.max_active_jobs_total`; 0 turns either cap off), a 1.5 s debounce, at most 3 runs per reply job, and reply jobs older than 30 minutes are given up. Separately, each Odoo process lets only so many reply threads hold a database connection at the same time: half of what its connection pool (`db_maxconn`) leaves after the cron threads, so the other half stays free for web requests. One of the slots is only for handoffs (it comes on top while the reply threads stay within half of the pool, which is the case with `workers` > 0), and the replies of one AI connection leave a reply slot to the other connections when there are three or more: a slow bot does not delay "I want a human" from other conversations, nor the other channels. In the same conversation the request still waits until the running answer ends (at most the timeout of the connection). A reply thread waits for such a slot holding no connection; one that waits too long leaves its job pending and the recovery cron runs it. A visitor message a cap refuses gets the same notice as a blocked channel, and the operators one alert, at most one per channel in 10 minutes. **AI Usage** counts replies and tokens per month, as a reference for invoicing by hand. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md#limits-and-queue-caps).
+**Limits live in the LiteLLM key.** Give each Live Chat connection its own LiteLLM virtual key with requests and tokens per minute, parallel requests and a budget. A woowtechbot / MausBot server has its own limits (see [its section](#woowtechbot--mausbot-bot-api)). Odoo has no usage limit, only technical queue caps: one reply at a time per conversation, at most 30 unfinished replies per Live Chat channel (system parameter `im_livechat_ai.max_active_jobs`) and 60 for the whole database (`im_livechat_ai.max_active_jobs_total`; 0 turns either cap off), a 1.5 s debounce, at most 3 runs per reply job, and reply jobs older than 30 minutes are given up. Separately, each Odoo process lets only so many reply threads hold a database connection at the same time: half of what its connection pool (`db_maxconn`) leaves after the cron threads, so the other half stays free for web requests. One of the slots is only for handoffs (it comes on top while the reply threads stay within half of the pool, which is the case with `workers` > 0), and the replies of one AI connection leave a reply slot to the other connections when there are three or more: a slow bot does not delay "I want a human", nor the other channels. In the same conversation the request runs beside the answer that is still being written, when the process has at least two slots (see [Human Handoff](#human-handoff)). A reply thread waits for such a slot holding no connection; one that waits too long leaves its job pending and the recovery cron runs it. A visitor message a cap refuses gets the same notice as a blocked channel, and the operators one alert, at most one per channel in 10 minutes. **AI Usage** counts replies and tokens per month, as a reference for invoicing by hand. Details: [docs/PROTOCOL.md](docs/PROTOCOL.md#limits-and-queue-caps).
 
 ---
 
@@ -358,6 +358,7 @@ sequenceDiagram
         O->>O: pause AI for the session (30 min)
     else visitor asks for a human (keyword)
         O->>J: handoff job (same transaction)
+        Note over J: own lock: does not wait for<br/>an answer being written
         J-->>V: handoff notice (once)
         J->>O: notify operators (OdooBot + toast)
     else visitor message, AI on, not paused
@@ -385,7 +386,7 @@ flowchart TD
     C -->|Guest / portal / public| D{AI paused?}
     D -->|Yes| Z
     D -->|No| E{Handoff keyword?}
-    E -->|Yes| H[Pause + handoff job:<br/>notice + notify operators]
+    E -->|Yes| H[Pause + handoff job, also beside<br/>a reply being written:<br/>notice + notify operators]
     E -->|No| F[Reply job, pending]
     F --> G[After commit: debounce,<br/>per-session lock]
     G --> I{Newer job or paused?}
@@ -721,7 +722,7 @@ The request and answer formats are in [docs/PROTOCOL.md](docs/PROTOCOL.md): the 
 ```
 im_livechat_ai/
 ├── __init__.py                          # hooks: the default bot's name; uninstall (18.0.1.x key column)
-├── __manifest__.py                      # v18.0.2.4.3
+├── __manifest__.py                      # v18.0.2.4.4
 ├── models/
 │   ├── ai_connection.py                 # im_livechat.ai.connection 「AI 連線」: backend, URL,
 │   │                                    #   write-only key (SQL-only column), model, timeout,
@@ -765,8 +766,8 @@ im_livechat_ai/
 │   ├── 18.0.2.2.1/                      # source text of the "AI Bot" tag
 │   ├── 18.0.2.3.0/ 18.0.2.4.0/          # translations of the changed help texts; default texts in the site's language
 │   └── 18.0.2.4.3/                      # translations of the module's texts on the Apps page
-├── tests/                               # 719 tests, the contract checks included
-│   └── contract/                        # contract v1.5 package (byte for byte, never edited)
+├── tests/                               # 723 tests, the contract checks included
+│   └── contract/                        # contract v1.6 package (byte for byte, never edited)
 └── i18n/
     ├── im_livechat_ai.pot               # English source strings
     └── zh_TW.po                         # Traditional Chinese (contract glossary)
@@ -819,16 +820,16 @@ A neutralized copy (`odoo neutralize`) never calls a real backend: the connectio
 
 ### Test Suite Overview
 
-The module has **719 automated tests** (Odoo 18.0-20250807, the production core; CI runs them on the current 18.0), the sixteen contract checks included. All HTTP calls are mocked: no key and no network access are needed.
+The module has **723 automated tests** (Odoo 18.0-20250807, the production core; CI runs them on the current 18.0), the sixteen contract checks included. All HTTP calls are mocked: no key and no network access are needed.
 
 | Test File | Tests | Coverage |
 |---|---|---|
-| `test_contract.py` | 16 | Contract v1.5 (tag `woow_ai_contract`): answers (labels in answers included), requests (the current time included), vectors, rendering, glossary, neutralize, sums, secrets, 「可給客戶使用」, retries and deadline, the blocked gate at the trigger and when the job runs, no identity block, connections, job rows from explicit values only (also against `ir.default`), the file fallback, the Bot API |
+| `test_contract.py` | 16 | Contract v1.6 (tag `woow_ai_contract`): answers (labels in answers included), requests (the current time included), vectors, rendering, glossary, neutralize, sums, secrets, 「可給客戶使用」, retries and deadline, the blocked gate at the trigger and when the job runs, no identity block, connections, job rows from explicit values only (also against `ir.default`), the file fallback, the Bot API |
 | `test_bot_api.py` | 38 | The woowtechbot / MausBot backend (18.0.2.3.0): the address rule, the message of a new and of a known thread, files by name, the length limit; the thread stored, the bot's own answer not sent back, a superseded message, a question whose answer was dropped and an operator's words sent later, the text posted before a handoff, OdooBot's notices for operators left out, block lines in a text, another bot, a timeout while the bot works and the turn after it, a busy thread whose earlier turn failed, that is stuck on its owner or that is busy again, a question to the owner, a lost thread; retries, a poll that cannot be sent, a failed poll with retries on, `wait` and the deadline, call log content and HTTP status; Test Connection, readiness, defaults and 「可給客戶使用」; who reads and writes the thread fields, a caller's thread, neutralize, the translation reload |
 | `test_apps_page_texts.py` | 6 | The 18.0.2.4.3 migration: old module texts and thread labels replaced, no other translation touched, English-only sites, a failure does not stop the upgrade; field labels unique on the conversation |
 | `test_job_slots.py` | 9 | 18.0.2.4.3, without a database: how the job slots of a process are divided (two slow connections, one or two slots only, two databases), a commit while the connection pool is full |
 | `test_full_pool.py` | 4 | 18.0.2.4.3: the operators are notified although the connection pool is full at the commit before it, for each kind of handoff and for a failed answer |
-| `test_handoff_beside_reply.py` | 6 | 18.0.2.4.3: a keyword request for a human while the visitor's earlier question is still being answered: told at once, what happens to the late answer and to later messages, one handoff at a time, recovery |
+| `test_handoff_beside_reply.py` | 10 | 18.0.2.4.4: a keyword request for a human while the visitor's earlier question is still being answered: told at once, what happens to the late answer and to later messages, an answer that hands over too (one message, one notification), one handoff at a time, recovery |
 | `test_answer_offline.py` | 32 | Nobody online (18.0.2.4.0 to 18.0.2.4.3): the chat button, the operator assigned, the request for a human and what is written around it, who is notified and can open the conversation, the visitor's language, the switch, the built-in keywords |
 | `test_current_time.py` | 9 | The current time (18.0.2.1.0): the company's working schedule first (needs the Resource module), then its contact's time zone, the visitor's (guest, user), UTC, unknown names skipped; the LiteLLM line at the end of the system message, the n8n `now`, one reading of the clock per request |
 | `test_answer_labels.py` | 13 | Labels in answers (18.0.2.1.0): the rule (kinds, white space as `str.isspace()` plus U+200B and U+FEFF, not a label, a Markdown link), after `<think>` and special tokens (nested ones, ten deep, and those a removed block forms; cleaning until nothing changes), the bench's operator label after a pause, a label with a `[[handoff]]` marker before or after it, labels only, n8n replies and handoff |
@@ -950,12 +951,23 @@ Per AI connection: a LiteLLM server (`/v1/chat/completions`), an n8n instance wi
 
 ## Changelog
 
+### v18.0.2.4.4
+
+- The same visitor no longer waits either: who asks a question and then asks for a human by keyword gets the handoff message within seconds, and so do the operators, while the bot is still writing the first answer. Until now both waited for that answer (up to the connection's timeout, 120 s by default).
+- The late answer is dropped during the wait and after an operator's reply. If nobody comes, the AI does not answer that question by itself, only together with what the visitor writes next. While nobody is online there is no wait, so the answer follows the request for contact details.
+- When the late answer asks for a human too, the visitor gets the handoff message once and the operators one notification. Only when an operator came online in between does that answer start a wait of its own, with its message and notification.
+- What the visitor writes just after the request is not lost when the wait begins at that moment: it is answered when the wait ends.
+- It needs two job slots in the Odoo process: with 2 cron threads, `db_maxconn` 4 or more with `workers` > 0, 6 or more without workers. With one slot the request waits as before. Only for keywords: when the backend decides the handoff, its answer is needed first.
+- **Contract v1.6** (3.5): the exception to "one job per conversation" above, for Live Chat only, and the recovery time Live Chat has had since 18.0.2.4.3 (10 s instead of 60 s). No wire format changes. The package is copied byte for byte; `test_handoff_beside_reply.py`.
+- The note about reply slots under 18.0.2.4.3 now also gives the numbers for a site without workers.
+
+No new fields, views or data, and no changed translations: update with `-u im_livechat_ai`. To go back to 18.0.2.4.3, deploy its code and run `-u im_livechat_ai` (this rollback was not rehearsed).
+
 ### v18.0.2.4.3
 
 - A visitor no longer reads "we have notified our team" after an operator already replied: this happened when the operator replied while the request for a human was waiting behind an earlier AI answer. The operators are notified as before, and their notification says that an operator has already replied instead of asking them to take over soon.
 - The notification of a handoff or a failed answer is no longer lost when every database connection of the Odoo process is in use at that moment. The browser's wake-up is sent as soon as a connection is free; the log has one line about it.
-- A slow or dead bot no longer keeps everybody waiting: one reply slot of each Odoo process is only for requests for a human, and one AI connection does not take the last slot of the others. **The cost**: a site with a single bot answers one reply less at the same time per process (2 instead of 3 with `db_maxconn` 8 and 2 cron threads; 4 instead of 5 with 12). Only sites where many visitors ask at the same moment notice it; raise `db_maxconn` there, within what PostgreSQL allows.
-- The same visitor no longer waits either: who asks a question and then asks for a human by keyword gets the handoff message within seconds, and so do the operators, while the bot is still writing the first answer. Until now both waited for that answer (up to the connection's timeout, 120 s by default). The late answer is dropped during the wait and after an operator's reply; while nobody is online it follows the request for contact details.
+- A slow or dead bot no longer keeps everybody waiting: one reply slot of each Odoo process is only for requests for a human, and one AI connection does not take the last slot of the others. **The cost**: a site with a single bot answers fewer replies at the same time per process. With 2 cron threads and `workers` > 0: one less from `db_maxconn` 8 up (8: 2 instead of 3; 12: 4 instead of 5), unchanged below 8. Without workers: one less with 6 to 9 (8: 2 instead of 3), two less from 10 up (10: 2 instead of 4; 12: 3 instead of 5), unchanged below 6. Only sites where many visitors ask at the same moment notice it; raise `db_maxconn` there, within what PostgreSQL allows.
 - A reply whose process died is picked up at the next wake-up of the cron process, usually within about a minute instead of up to two or more.
 - The translated name, summary and description of the module on the Apps page follow this version. Earlier upgrades left the old text there: Odoo never overwrites them by itself.
 - The four technical Bot API thread fields of a conversation are now called "Live Chat AI Bot API Thread...": no more "have the same label" warnings at an update when the other two AI products are installed too.

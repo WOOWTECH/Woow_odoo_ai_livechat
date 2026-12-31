@@ -213,8 +213,9 @@ Every product uses these field names. The zh_TW labels are in 3.11.
 3. **The job.**
    - States: `pending`, `running`, `done`, `failed`, `skipped`.
    - It is created in the poster's transaction, with a 1.5 s debounce, and runs at most 3 times.
-   - Lost jobs are re-queued: pending and 30 s late, or running with a free lock for 60 s, or 10 s in Live Chat.
-     A running job holds its lock however long the backend takes, so a free lock means that its process is gone.
+   - Lost jobs are re-queued: pending and 30 s late, or running for 60 s (10 s in Live Chat) with a free lock.
+     The time counts from the start of the run. A run holds its lock however long the backend takes, so a free lock
+     means that the run has ended (also by an unexpected error) or that its process is gone.
    - A job older than 30 minutes is given up, unless it no longer needs an answer.
      - The person then gets the error message.
      - Live Chat alerts its operators instead.
@@ -251,13 +252,20 @@ Every product uses these field names. The zh_TW labels are in 3.11.
        - during the wait for an operator, and during an operator's pause, it is not posted and its job is `skipped`.
          The AI does not answer that question by itself later; it is part of the history of the next answer;
        - when its message was written after the request, during that wait, it is not posted either, but its job goes
-         back to `pending` and runs again when the wait ends;
+         back to `pending` and runs again when the wait ends (as for every message written during a wait: only the
+         newest one runs, and not when an operator replied meanwhile);
        - while the AI is not paused (nobody was online, so there is no wait, or the wait is over) it is posted, after
          the handoff message.
-     - **An answer that asks for a human too** does not repeat the handoff: during the wait it is not posted, and
-       while nobody is online it brings no second handoff message and, within the wait minutes, no second
-       notification. A handoff job that starts only after such an answer was posted, later than the request, is
-       `skipped`. When an operator came online in between, that answer starts a wait of its own, with its notification.
+     - **A late answer that asks for a human too:**
+       - during the wait, and during an operator's pause, it is not posted;
+       - while nobody is online, it brings no second handoff message and no second notification within the wait
+         minutes after the operators were last notified of a request made while nobody was online. After those
+         minutes it brings both again, also when it has a text of its own (an answer without a text to a message
+         written after the handoff message always brings that message again);
+       - when an operator is online and the AI is not paused (the wait is over, or an operator came online after the
+         request), it starts a new wait and notifies the operators again. The handoff message is posted again only
+         when the answer has no text of its own.
+     - A handoff job that starts only after such an answer was posted, later than the request, is `skipped`.
      - A lost handoff job is re-queued by the rule of item 3 with its own lock, also while a reply is running.
      - A handoff the backend decides is part of the reply job; nothing changes for it.
 5. **Runner.**

@@ -3,6 +3,7 @@
 
 No database is used (BaseCase)."""
 
+import logging
 import threading
 from unittest.mock import MagicMock, patch
 
@@ -129,7 +130,7 @@ class TestCommitWithFullPool(BaseCase):
         return calls, cr
 
     def test_wake_up_is_sent_later(self):
-        with self.assertLogs(jobs._logger, 'INFO') as logs:
+        with self.assertLogs(jobs._logger, logging.INFO) as logs:
             calls, _cr = self._commit(2)
         self.assertEqual(calls, [{'x'}] * 3)
         self.assertEqual(len(logs.output), 1)
@@ -137,12 +138,12 @@ class TestCommitWithFullPool(BaseCase):
         self.assertIn('at try 3', logs.output[0])
 
     def test_nothing_is_logged_normally(self):
-        with self.assertNoLogs(jobs._logger, 'INFO'):
+        with self.assertNoLogs(jobs._logger, logging.INFO):
             calls, _cr = self._commit(0)
         self.assertEqual(calls, [{'x'}])
 
     def test_the_job_goes_on_when_no_connection_comes_free(self):
-        with self.assertLogs(jobs._logger, 'INFO') as logs:
+        with self.assertLogs(jobs._logger, logging.INFO) as logs:
             calls, cr = self._commit(jobs.COMMIT_NOTIFY_ATTEMPTS)
         self.assertEqual(len(calls), jobs.COMMIT_NOTIFY_ATTEMPTS)
         self.assertEqual(len(logs.output), 1)

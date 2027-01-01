@@ -1378,7 +1378,9 @@ class ImLivechatChannel(models.Model):
         system prompt, the handoff line or the time: all of them in a new
         thread; in a known thread only the ones that are new in this turn (the
         operator note when an operator's message is among the earlier messages
-        sent now, the note of a handoff wait that ended).
+        sent now, the note of a request for a human while nobody was online
+        until an answer to a later message was posted, the note of a handoff
+        wait that ended).
 
         Returns:
             dict: texts ({'known': the message for the stored thread, 'new':
@@ -1430,8 +1432,13 @@ class ImLivechatChannel(models.Model):
         texts = {'new': bot_api_message(session_id, [event['text'] for event in events], earlier(None), message, True)}
         if stored:
             sent_now = earlier(stored)
-            fresh = [event['text'] for event in events
-                     if event['kind'] != 'operator' or any(item['labelled'] for item in sent_now)]
+
+            def is_new(event):
+                if event['kind'] == 'operator':
+                    return any(item['labelled'] for item in sent_now)
+                return event['kind'] != 'offline_handoff' or event['message_id'] > stored['message']
+
+            fresh = [event['text'] for event in events if is_new(event)]
             texts['known'] = bot_api_message(session_id, fresh, sent_now, message, False)
         else:
             texts['known'] = texts['new']

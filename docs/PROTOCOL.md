@@ -51,7 +51,9 @@ A woowtechbot / MausBot bot gets less of this: no system prompt, no current time
   `[真人客服 <name>] `, so the model reads them as a colleague's words. AI replies are `assistant` turns.
   Notification messages (the blocked notice, rating notices) and internal notes are never part of it.
 - **Events**: facts the model must know, `{time, kind, text}`: `operator` (operators wrote in the
-  conversation) and `resume` (a handoff wait ended and no operator answered).
+  conversation), `offline_handoff` (since 18.0.2.4.4: the visitor asked for a human while no operator was online;
+  the operators were notified, so contact details the visitor writes here reach them; sent until an operator
+  writes, while that notice is in the history sent) and `resume` (a handoff wait ended and no operator answered).
 - **System prompt**: the AI assistant's prompt. Odoo adds no persona.
 - **Current time** (contract 3.6, 3.7): every LiteLLM and n8n request carries the time it was built at, so the model never guesses
   the date (the staging bench had a model tell a customer on a Saturday that it was Wednesday). n8n gets `now`,
@@ -382,7 +384,8 @@ These parts, separated by one empty line:
 1. New thread only: `[Odoo 對話 <session id>]`.
 2. The texts of the [events](#common-context), when there are any, between `[對話背景]` and `[/對話背景]`: all of them in a
    new thread; in a known thread only the ones that are new in this turn (the operator note when an operator's message
-   is among the earlier messages sent now, the note of a handoff wait that ended).
+   is among the earlier messages sent now, the note of a request for a human while nobody was online until an
+   answer to a message after the notice was posted, the note of a handoff wait that ended).
 3. The earlier messages, oldest first, between `[對話紀錄]` and `[/對話紀錄]`: in a new thread
    all of the history before the message being answered, in a known thread the messages newer than
    `ai_bot_thread_message_id`, without the bot's own last answer. A visitor's message starts with `使用者：`, an AI

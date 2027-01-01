@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """18.0.2.4.0: the AI receives the visitors while no operator is online."""
 
+import json
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -9,6 +10,7 @@ from psycopg2.errors import DeadlockDetected
 from odoo import fields
 from odoo.tests.common import HttpCase, tagged, new_test_user
 
+from odoo.addons.im_livechat_ai.models.discuss_channel import OFFLINE_HANDOFF_SYSTEM_NOTE
 from odoo.addons.im_livechat_ai.models.im_livechat_channel import (
     DEFAULT_HANDOFF_MESSAGE, DEFAULT_OFFLINE_HANDOFF_MESSAGE, DEFAULT_WELCOME_MESSAGE, HANDOFF_KEYWORDS_1_1_0,
 )
@@ -104,6 +106,47 @@ class TestAnswerOffline(OfflineCase):
             self._jobs()[-1]._run_job(commit=False)
             self.assertEqual(self._jobs()[-1].state, 'done')
             self.assertEqual(self._odoobot_chat_messages(self.operator), told)
+
+    def _system(self, post):
+        return json.loads(post.call_args.kwargs['data'])['messages'][0]['content']
+
+    def test_contact_details_left_after_the_notice(self):
+        """stg, 2027-01-01: asked for a phone number, the visitor wrote it and the bot answered that it could not
+        write it down. The backend is told what happened, until an operator answers."""
+        with patch(POST, return_value=_ok('好的')) as post:
+            with self._online(False):
+                self._guest_post('請問費用？')
+                self._jobs()[-1]._run_job(commit=False)
+                self.assertNotIn(OFFLINE_HANDOFF_SYSTEM_NOTE, self._system(post), 'nobody was asked for yet')
+                self._guest_post('我要真人客服')
+                self._jobs()[-1]._run_job(commit=False)
+                for text in ('我的電話是0912345678', '那營業時間呢？'):
+                    self._guest_post(text)
+                    self._jobs()[-1]._run_job(commit=False)
+                    self.assertEqual(self._system(post).count(OFFLINE_HANDOFF_SYSTEM_NOTE), 1, text)
+            self._post('您好，我是客服', self.operator)
+            self.session.sudo().write({'ai_paused_until': False, 'ai_pause_reason': False})
+            self._guest_post('謝謝，再問一題')
+            self._jobs()[-1]._run_job(commit=False)
+            self.assertNotIn(OFFLINE_HANDOFF_SYSTEM_NOTE, self._system(post), 'an operator answered')
+
+    def test_contact_details_after_the_backend_decided(self):
+        with self._online(False), patch(POST, return_value=_ok('我請同事協助您。\n[[handoff]]')) as post:
+            self._guest_post('我想找你們主管談')
+            self._jobs()[-1]._run_job(commit=False)
+            post.return_value = _ok('好的')
+            self._guest_post('0912345678')
+            self._jobs()[-1]._run_job(commit=False)
+            self.assertIn(OFFLINE_HANDOFF_SYSTEM_NOTE, self._system(post))
+
+    def test_no_contact_note_when_an_operator_is_online(self):
+        with self._online(), patch(POST, return_value=_ok('好的')) as post:
+            self._guest_post('我要真人客服')
+            self._jobs()[-1]._run_job(commit=False)
+            self.session.sudo().write({'ai_paused_until': False, 'ai_pause_reason': False})
+            self._guest_post('0912345678')
+            self._jobs()[-1]._run_job(commit=False)
+            self.assertNotIn(OFFLINE_HANDOFF_SYSTEM_NOTE, self._system(post))
 
     def test_later_message_does_not_drop_the_handoff(self):
         """Question, request for a human and phone number arrive together: all three are dealt with."""

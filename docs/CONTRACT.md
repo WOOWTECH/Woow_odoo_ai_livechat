@@ -8,8 +8,9 @@
   (3.5, check 14); v1.4 removes a line of a chat template that a model writes at the end of its answer (3.14);
   v1.5 adds a third backend, the Bot API of a woowtechbot or MausBot server (3.3, 3.15, check 16), the n8n and
   LiteLLM rules unchanged; v1.6 lets a handoff that a Live Chat visitor asks for by keyword run beside a reply that
-  is still being written, and states Live Chat's shorter recovery time (both 3.5). It changes no field, no wire
-  format and no check; Discuss AI and Project AI have nothing to change in their code.
+  is still being written, and states Live Chat's shorter recovery time (both 3.5), and
+  adds Live Chat's event kind `offline_handoff` (3.6, 3.7, 3.15). It changes no field, no wire format and no
+  check; Discuss AI and Project AI have nothing to change in their code.
 - **Products:**
   - Discuss AI (`woow_ai_contact`);
   - Project AI (`woow_ai_task`);
@@ -307,7 +308,7 @@ Every product uses these field names. The zh_TW labels are in 3.11.
 | `system_prompt` | a string |
 | `message` | `{id, text, attachments}`: the message being answered; `text` as the person typed it, after the speaker label in a product that labels (3.14) |
 | `history` | `[{role, text, attachments}]`: the earlier messages, oldest first; `role` is `user` or `assistant`; an assistant's text as it was posted |
-| `events` | `[{time, kind, text}]`: always present, `[]` when there are none |
+| `events` | `[{time, kind, text}]`: always present, `[]` when there are none. Live Chat's kinds: `operator`, `resume` and, since v1.6, `offline_handoff` (a human was asked for while no operator was online, and the operators were notified) |
 | `now` | `{utc, local, tz, weekday}`: the current time when the request is built (3.7, "The current time") |
 
 **Allowed extra keys.** Discuss AI and Live Chat may also send the legacy `contact`. Live Chat may also send `channel.livechat`.
@@ -414,8 +415,8 @@ bytes: `data=<bytes>`, or `json=<object>`, which requests sends as bytes; never 
 
 **System message order:**
 1. the assistant's prompt;
-2. the surface text: Project AI's project text and task summary, or Live Chat's event notes (operator, resume)
-   and handoff line;
+2. the surface text: Project AI's project text and task summary, or Live Chat's event notes (operator,
+   offline_handoff, resume) and handoff line;
 3. Discuss AI and Project AI only: an identity block (below);
 4. the current time, always, as exactly one line (3.7, "The current time"):
    `Current time: YYYY-MM-DD HH:MM (<weekday>), time zone <tz> (UTC±HH:MM).`
@@ -686,7 +687,8 @@ Rules:
    lines are what the product puts into a LiteLLM system message after the assistant's prompt (3.7, items 2, 3 and
    5: the surface text, the identity block, the events), built the same way. In a known thread they are only the
    event lines the bot was not given yet (Live Chat: the operator note when an operator's message is among the
-   earlier messages of this turn, and the note of a handoff wait that ended); the surface text and the identity
+   earlier messages of this turn, the offline_handoff note until an answer to a message after the notice that
+   asked for contact details was posted, and the note of a handoff wait that ended); the surface text and the identity
    block are not repeated. Never the prompt, never the time line, never Live Chat's handoff line, never the email.
    The block is left out when there are no such lines.
 3. **The record block,** when the conversation has earlier messages the bot was not given: the line `[對話紀錄]`, one

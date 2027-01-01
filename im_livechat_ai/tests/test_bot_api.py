@@ -352,6 +352,46 @@ class TestBotApiTurn(BotApiCase):
         _result, post, _get, _sleep = self.ask(session, '還有人嗎？', posts=[reply()])
         self.assertNotIn('我請同事來處理', sent(post.call_args)['message'])
 
+    def test_contact_details_after_an_offline_handoff(self):
+        """A request for a human while nobody is online: the bot, which gets no system prompt, reads once in its
+        thread that the operators were told and that a phone number written here reaches them (stg, 2027-01-01)."""
+        session = self.session()
+        self.run_job(session, self.say(session, '請問營業時間？'), posts=[reply()])
+        with patch.object(type(self.channel), '_ai_serves_offline', lambda channel: True):
+            job = self.env['im_livechat.ai.job']._create_for_message(
+                session, self.say(session, '我要真人客服'), kind='handoff')
+            job._run_job(commit=False)
+            self.assertEqual((job.state, job.alert_sent), ('done', True))
+            _job, post, _get = self.run_job(session, self.say(session, '我的電話是0912345678'), posts=[reply()])
+            message = sent(post.call_args)['message']
+            self.assertEqual(sent(post.call_args)['thread'], 't-1')
+            self.assertTrue(message.startswith(
+                f'[對話背景]\n{dc.OFFLINE_HANDOFF_SYSTEM_NOTE}\n[/對話背景]\n\n[對話紀錄]\n'), message)
+            self.assertTrue(message.endswith('\n\n我的電話是0912345678'))
+            # the bot has it in its thread now; a new thread gets it again
+            _job, post, _get = self.run_job(session, self.say(session, '那地址呢？'), posts=[reply()])
+            self.assertEqual(sent(post.call_args)['message'], '那地址呢？')
+            session.sudo().ai_bot_thread = False
+            _job, post, _get = self.run_job(session, self.say(session, '再問一次'), posts=[reply()])
+            self.assertEqual(sent(post.call_args)['message'].count(dc.OFFLINE_HANDOFF_SYSTEM_NOTE), 1)
+
+    def test_contact_details_written_before_the_notice_is_posted(self):
+        """The visitor asks for a human and writes the phone number at once: the notice is posted after both, and
+        the turn that answers the number has the note all the same."""
+        session = self.session()
+        self.run_job(session, self.say(session, '請問營業時間？'), posts=[reply()])
+        asked, phone = self.say(session, '我要真人客服'), self.say(session, '0912345678')
+        Job = self.env['im_livechat.ai.job']
+        with patch.object(type(self.channel), '_ai_serves_offline', lambda channel: True):
+            handoff = Job._create_for_message(session, asked, kind='handoff')
+            handoff._run_job(commit=False)
+            self.assertGreater(handoff.reply_message_id.id, phone.id)
+            _job, post, _get = self.run_job(session, phone, posts=[reply()])
+            message = sent(post.call_args)['message']
+            self.assertEqual(sent(post.call_args)['thread'], 't-1')
+            self.assertEqual(message.count(dc.OFFLINE_HANDOFF_SYSTEM_NOTE), 1, message)
+            self.assertTrue(message.endswith('\n\n0912345678'))
+
     def test_notices_for_operators_are_not_sent(self):
         """OdooBot writes notices for the operators into a session (a LINE delivery failure, an alert): they are
         not part of what the visitor and the AI said (found with a real model: the bot told a customer about

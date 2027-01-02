@@ -480,6 +480,21 @@ class TestN8nRequest(BackendCase):
         self.assertEqual(livechat['operator_name'], '客服小明')
 
     @patch(POST)
+    def test_event_for_an_offline_handoff(self, mock_post):
+        session, guest, asked = self._guest_session(self.n8n)
+        job = self.env['im_livechat.ai.job']._create_for_message(session, asked, kind='handoff')
+        with patch.object(type(self.n8n), '_ai_serves_offline', lambda channel: True):
+            job._run_job(commit=False)
+        self.env['mail.message'].create({
+            'body': '0912345678', 'model': 'discuss.channel', 'res_id': session.id,
+            'message_type': 'comment', 'author_id': False, 'author_guest_id': guest.id,
+        })
+        mock_post.return_value = _json_response({'skip': True})
+        self.n8n._generate_ai_reply(session, session._ai_conversation(self.n8n))
+        events = json.loads(mock_post.call_args.kwargs['data'])['events']
+        self.assertEqual([(sorted(e), e['kind']) for e in events], [(['kind', 'text', 'time'], 'offline_handoff')])
+
+    @patch(POST)
     def test_events_for_operator_and_resume(self, mock_post):
         session, guest, _m = self._guest_session(self.n8n)
         self.env['mail.message'].create({

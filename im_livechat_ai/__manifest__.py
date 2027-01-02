@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 {
     'name': 'Live Chat AI Integration',
-    'version': '18.0.2.4.2',
+    'version': '18.0.2.4.4',
     'category': 'Website/Live Chat',
     'summary': 'Answer Live Chat visitors with an AI assistant (LiteLLM, n8n or a woowtechbot / MausBot bot), '
                'configured in two layers: AI connections and AI assistants',

@@ -1,13 +1,16 @@
-# AI products contract, version 1.5
+# AI products contract, version 1.6
 
-- **Version:** v1.5, 2026-12-29. It replaces v1.4, which replaced v1.3, v1.2, v1.1 and v1. The rules of v1 stay; v1.1 states
+- **Version:** v1.6, 2026-12-31. It replaces v1.5, which replaced v1.4, v1.3, v1.2, v1.1 and v1. The rules of v1 stay; v1.1 states
   rules that v1's fixtures only implied, adds the speaker label (3.14) and the run-time gate (3.5), and its checks
   prove more; v1.2 adds the rule that rows created for a post get explicit values only (3.5, check 14); v1.3 adds
   the current time (3.6, 3.7), removes a speaker label a model copies into its answer (3.14), lets a turn go on
   when the model cannot read a file (3.7, check 15), and extends the explicit-values rule to `ir.default` rows
   (3.5, check 14); v1.4 removes a line of a chat template that a model writes at the end of its answer (3.14);
-  v1.5 adds a third backend, the Bot API of a woowtechbot or MausBot server (3.3, 3.15, check 16). The n8n and
-  LiteLLM rules are unchanged.
+  v1.5 adds a third backend, the Bot API of a woowtechbot or MausBot server (3.3, 3.15, check 16), the n8n and
+  LiteLLM rules unchanged; v1.6 lets a handoff that a Live Chat visitor asks for by keyword run beside a reply that
+  is still being written, and states Live Chat's shorter recovery time (both 3.5), and
+  adds Live Chat's event kind `offline_handoff` (3.6, 3.7, 3.15). It changes no field, no wire format and no
+  check; Discuss AI and Project AI have nothing to change in their code.
 - **Products:**
   - Discuss AI (`woow_ai_contact`);
   - Project AI (`woow_ai_task`);
@@ -211,7 +214,9 @@ Every product uses these field names. The zh_TW labels are in 3.11.
 3. **The job.**
    - States: `pending`, `running`, `done`, `failed`, `skipped`.
    - It is created in the poster's transaction, with a 1.5 s debounce, and runs at most 3 times.
-   - Lost jobs are re-queued: pending and 30 s late, or running for 60 s with a free lock.
+   - Lost jobs are re-queued: pending and 30 s late, or running for 60 s (10 s in Live Chat) with a free lock.
+     The time counts from the start of the run. A run holds its lock however long the backend takes, so a free lock
+     means that the run has ended (also by an unexpected error) or that its process is gone.
    - A job older than 30 minutes is given up, unless it no longer needs an answer.
      - The person then gets the error message.
      - Live Chat alerts its operators instead.
@@ -232,6 +237,38 @@ Every product uses these field names. The zh_TW labels are in 3.11.
 4. **One job per conversation at a time.**
    - An advisory lock in the product's own namespace, `crc32('<module>.job')`.
    - The newest job supersedes older ones, unless the surface uses the per-author policy.
+   - **Exception, Live Chat only: a keyword handoff runs beside a reply.** A visitor who asks for a human by keyword
+     gets a `handoff` job, which calls no backend. It does not wait for the answer to an earlier question, only for
+     a free job slot of its process, like every job.
+     - **Its own lock.** Every `handoff` job first takes a second advisory lock, `crc32('im_livechat_ai.handoff')`,
+       then tries the lock above. With both it runs like any other job. When another job holds the lock above, it
+       runs beside that job. Both locks are only tried, never waited for, so they cannot block each other.
+     - **At most two.** A conversation has at most one handoff job and one reply job running (or, in the reply's
+       place, one waiting notice). Two replies, or two handoffs, never run together.
+     - **One decides after the other.** The handoff before it posts, and the reply after its backend call and before
+       it posts, lock the conversation's `discuss_channel` row. They read the pause again under that lock, and
+       commit the post and the job's state together.
+     - A handoff that runs beside a reply changes no reply job: those belong to the thread that holds the lock above.
+     - **The late answer**, when the backend answers after the handoff:
+       - during the wait for an operator, and during an operator's pause, it is not posted and its job is `skipped`.
+         The AI does not answer that question by itself later; it is part of the history of the next answer;
+       - when its message was written after the request, during that wait, it is not posted either, but its job goes
+         back to `pending` and runs again when the wait ends (as for every message written during a wait: only the
+         newest one runs, and not when an operator replied meanwhile);
+       - while the AI is not paused (nobody was online, so there is no wait, or the wait is over) it is posted, after
+         the handoff message.
+     - **A late answer that asks for a human too:**
+       - during the wait, and during an operator's pause, it is not posted;
+       - while nobody is online, it brings no second handoff message and no second notification within the wait
+         minutes after the operators were last notified of a request made while nobody was online. After those
+         minutes it brings both again, also when it has a text of its own (an answer without a text to a message
+         written after the handoff message always brings that message again);
+       - when an operator is online and the AI is not paused (the wait is over, or an operator came online after the
+         request), it starts a new wait and notifies the operators again. The handoff message is posted again only
+         when the answer has no text of its own.
+     - A handoff job that starts only after such an answer was posted, later than the request, is `skipped`.
+     - A lost handoff job is re-queued by the rule of item 3 with its own lock, also while a reply is running.
+     - A handoff the backend decides is part of the reply job; nothing changes for it.
 5. **Runner.**
    - **Discuss AI and Project AI** use a cron dispatcher, `model._cron_run_jobs()`: priority 1, every minute, triggered for each job, with a thread fallback.
      - Each counts the active AI dispatchers of the database (`woow.ai.job` and `woow.project.ai.job`).
@@ -271,7 +308,7 @@ Every product uses these field names. The zh_TW labels are in 3.11.
 | `system_prompt` | a string |
 | `message` | `{id, text, attachments}`: the message being answered; `text` as the person typed it, after the speaker label in a product that labels (3.14) |
 | `history` | `[{role, text, attachments}]`: the earlier messages, oldest first; `role` is `user` or `assistant`; an assistant's text as it was posted |
-| `events` | `[{time, kind, text}]`: always present, `[]` when there are none |
+| `events` | `[{time, kind, text}]`: always present, `[]` when there are none. Live Chat's kinds: `operator`, `resume` and, since v1.6, `offline_handoff` (a human was asked for while no operator was online, and the operators were notified) |
 | `now` | `{utc, local, tz, weekday}`: the current time when the request is built (3.7, "The current time") |
 
 **Allowed extra keys.** Discuss AI and Live Chat may also send the legacy `contact`. Live Chat may also send `channel.livechat`.
@@ -378,8 +415,8 @@ bytes: `data=<bytes>`, or `json=<object>`, which requests sends as bytes; never 
 
 **System message order:**
 1. the assistant's prompt;
-2. the surface text: Project AI's project text and task summary, or Live Chat's event notes (operator, resume)
-   and handoff line;
+2. the surface text: Project AI's project text and task summary, or Live Chat's event notes (operator,
+   offline_handoff, resume) and handoff line;
 3. Discuss AI and Project AI only: an identity block (below);
 4. the current time, always, as exactly one line (3.7, "The current time"):
    `Current time: YYYY-MM-DD HH:MM (<weekday>), time zone <tz> (UTC±HH:MM).`
@@ -650,7 +687,8 @@ Rules:
    lines are what the product puts into a LiteLLM system message after the assistant's prompt (3.7, items 2, 3 and
    5: the surface text, the identity block, the events), built the same way. In a known thread they are only the
    event lines the bot was not given yet (Live Chat: the operator note when an operator's message is among the
-   earlier messages of this turn, and the note of a handoff wait that ended); the surface text and the identity
+   earlier messages of this turn, the offline_handoff note until an answer to a message after the notice that
+   asked for contact details was posted, and the note of a handoff wait that ended); the surface text and the identity
    block are not repeated. Never the prompt, never the time line, never Live Chat's handoff line, never the email.
    The block is left out when there are no such lines.
 3. **The record block,** when the conversation has earlier messages the bot was not given: the line `[對話紀錄]`, one
@@ -865,8 +903,8 @@ fixed number of turns at once for all its bots. A product treats what comes back
 **What the checks do not cover.** Each product's own suite covers these:
 - the roles of assistants, jobs, call logs and usage (3.2), beyond the connection rule of check 13;
 - the endpoint URL rule and the timeout ranges (3.3);
-- the job lifecycle: debounce, three runs, re-queueing, the 30-minute limit, one job per conversation, the
-  runner and its recovery (3.5);
+- the job lifecycle: debounce, three runs, re-queueing, the 30-minute limit, one job per conversation, Live
+  Chat's keyword handoff beside a reply, the runner and its recovery (3.5);
 - the error message a person gets after a failure, and staff alerts (3.8);
 - call-log rows, the daily cleanup and the usage rows (3.9);
 - Test Connection's wording (3.3);
@@ -882,7 +920,7 @@ fixed number of turns at once for all its bots. A product treats what comes back
 
 ## 6. Package files and digests
 
-**Copies.** The source is the `contract/v1.5/` folder of the release workspace, until a repository has merged this
+**Copies.** The source is the `contract/v1.6/` folder of the release workspace, until a repository has merged this
 version. A repository copies it byte for byte:
 - `docs/CONTRACT.md` (this file) to `docs/CONTRACT.md`;
 - `MODULE/tests/contract/` to `<module>/tests/contract/`.
@@ -895,9 +933,9 @@ in `tests/contract/`, holds the SHA-256 of `SHA256SUMS`; check 7 compares them.
 | File | SHA-256 |
 |---|---|
 | `__init__.py` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| `answers.json` | `ac59319fd40e9c326ef568753d387c386149971d718c4b1d2ad6c214e416a126` |
-| `bot_api.json` | `38798df3034f702b6966b97b688b68190dc87b65fc0a81479ecb9092533c542e` |
-| `glossary.json` | `91342a34f5885893fc6fe24237f244ded0105a2abca1ad632e67f1e351bd99b9` |
-| `harness.py` | `d9337e524ed161f1e0390f47581be312c4b2141a10ca1c4c7e829b3cbbb86c00` |
-| `render.json` | `ef3debfc2d8d05a72ed9142daf7dcbb5e3eea83cea8e9ea8e5f91119296d7c39` |
-| `requests.json` | `2e3c9169bd4200536dadce37c41e82070bee10eea5ceab806683856e72b0c2e0` |
+| `answers.json` | `cc46f8ef21d05bee0deaea7bdfc6a01226f8df020110d197a38dc78f0e77bea5` |
+| `bot_api.json` | `c8b2c5bf50d7d163582a458dea448d0335c1c024a528263d4e4e004573e0e701` |
+| `glossary.json` | `378e494240f58fe9879e75602cf16f51f6c530c2ed779ccd56c4e9d54879ca56` |
+| `harness.py` | `6beca68ae064788b820294cd2ed6c40e2145280b5644c1d7aa026a64e67e2427` |
+| `render.json` | `ddd5464ca644741f37e7fe093ba0f1416fadf3ef0701fccb7a318e1aea389416` |
+| `requests.json` | `a79b8231e6d08ff04ffc2751e4be755a2e0def9af84c2cfc2969338db5ba0a3e` |

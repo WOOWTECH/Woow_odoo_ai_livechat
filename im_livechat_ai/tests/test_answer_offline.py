@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """18.0.2.4.0: the AI receives the visitors while no operator is online."""
 
+import json
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -9,6 +10,7 @@ from psycopg2.errors import DeadlockDetected
 from odoo import fields
 from odoo.tests.common import HttpCase, tagged, new_test_user
 
+from odoo.addons.im_livechat_ai.models.discuss_channel import OFFLINE_HANDOFF_SYSTEM_NOTE
 from odoo.addons.im_livechat_ai.models.im_livechat_channel import (
     DEFAULT_HANDOFF_MESSAGE, DEFAULT_OFFLINE_HANDOFF_MESSAGE, DEFAULT_WELCOME_MESSAGE, HANDOFF_KEYWORDS_1_1_0,
 )
@@ -105,6 +107,47 @@ class TestAnswerOffline(OfflineCase):
             self.assertEqual(self._jobs()[-1].state, 'done')
             self.assertEqual(self._odoobot_chat_messages(self.operator), told)
 
+    def _system(self, post):
+        return json.loads(post.call_args.kwargs['data'])['messages'][0]['content']
+
+    def test_contact_details_left_after_the_notice(self):
+        """stg, 2027-01-01: asked for a phone number, the visitor wrote it and the bot answered that it could not
+        write it down. The backend is told what happened, until an operator answers."""
+        with patch(POST, return_value=_ok('好的')) as post:
+            with self._online(False):
+                self._guest_post('請問費用？')
+                self._jobs()[-1]._run_job(commit=False)
+                self.assertNotIn(OFFLINE_HANDOFF_SYSTEM_NOTE, self._system(post), 'nobody was asked for yet')
+                self._guest_post('我要真人客服')
+                self._jobs()[-1]._run_job(commit=False)
+                for text in ('我的電話是0912345678', '那營業時間呢？'):
+                    self._guest_post(text)
+                    self._jobs()[-1]._run_job(commit=False)
+                    self.assertEqual(self._system(post).count(OFFLINE_HANDOFF_SYSTEM_NOTE), 1, text)
+            self._post('您好，我是客服', self.operator)
+            self.session.sudo().write({'ai_paused_until': False, 'ai_pause_reason': False})
+            self._guest_post('謝謝，再問一題')
+            self._jobs()[-1]._run_job(commit=False)
+            self.assertNotIn(OFFLINE_HANDOFF_SYSTEM_NOTE, self._system(post), 'an operator answered')
+
+    def test_contact_details_after_the_backend_decided(self):
+        with self._online(False), patch(POST, return_value=_ok('我請同事協助您。\n[[handoff]]')) as post:
+            self._guest_post('我想找你們主管談')
+            self._jobs()[-1]._run_job(commit=False)
+            post.return_value = _ok('好的')
+            self._guest_post('0912345678')
+            self._jobs()[-1]._run_job(commit=False)
+            self.assertIn(OFFLINE_HANDOFF_SYSTEM_NOTE, self._system(post))
+
+    def test_no_contact_note_when_an_operator_is_online(self):
+        with self._online(), patch(POST, return_value=_ok('好的')) as post:
+            self._guest_post('我要真人客服')
+            self._jobs()[-1]._run_job(commit=False)
+            self.session.sudo().write({'ai_paused_until': False, 'ai_pause_reason': False})
+            self._guest_post('0912345678')
+            self._jobs()[-1]._run_job(commit=False)
+            self.assertNotIn(OFFLINE_HANDOFF_SYSTEM_NOTE, self._system(post))
+
     def test_later_message_does_not_drop_the_handoff(self):
         """Question, request for a human and phone number arrive together: all three are dealt with."""
         with self._online(False), patch(POST, return_value=_ok('好的')):
@@ -199,6 +242,72 @@ class TestAnswerOffline(OfflineCase):
         self.assertEqual((len(calls), rollback.call_count, job.state), (2, 1, 'done'))
         for partner in first + assigned:
             self.assertEqual(len(self._odoobot_chat_messages(partner)), 1)
+
+    def test_operator_who_replied_first_is_not_followed_by_the_handoff_message(self):
+        """The request waits behind an earlier answer and an operator replies meanwhile: the visitor is not told
+        afterwards that the team was notified, the operators are notified all the same."""
+        for online in (False, True):
+            with self.subTest(online=online), self.env.cr.savepoint() as savepoint:
+                second = self._second_operator()
+                with self._online(online):
+                    self._guest_post('我要真人客服')
+                    job = self._jobs()[-1]
+                    self._post('您好，我是真人客服', second.partner_id)
+                    before = self._bot_messages()
+                    job._run_job(commit=False)
+                self.assertEqual((job.kind, job.state, job.handoff_source), ('handoff', 'done', 'keyword'))
+                self.assertEqual(self._bot_messages(), before)
+                self.assertIn('already replied', job.error)
+                self.assertTrue(self.session._ai_operator_took_over())
+                told = self._odoobot_chat_messages(self.operator)
+                self.assertEqual(len(told), 1)
+                self.assertIn('already replied', told.body)
+                self.assertNotIn('take over', told.body)
+                savepoint.rollback()
+                self.env.invalidate_all()
+
+    def test_handoff_message_again_after_the_operator_pause(self):
+        """An operator's reply of an earlier, ended pause does not silence a new request."""
+        with self._online():
+            self._post('您好，我是真人客服', self.operator)
+            self.session.ai_paused_until = fields.Datetime.now() - timedelta(minutes=1)
+            self._guest_post('我要真人客服')
+            job = self._jobs()[-1]
+            job._run_job(commit=False)
+        self.assertEqual((job.state, job.error), ('done', False))
+        self.assertTrue(job.reply_message_id)
+        self.assertTrue(self.session._ai_waiting_for_human())
+        self.assertIn('take over soon', self._odoobot_chat_messages(self.operator).body)
+
+    def test_operator_who_replies_before_the_notification(self):
+        """The reply comes after the handoff was committed, before the operators are notified, for every kind."""
+        take_over = type(self.Job)._notify_handoff
+
+        def notify(job, build, commit_step):
+            self._post('您好，我是真人客服', self.operator)
+            return take_over(job, build, commit_step)
+
+        for online, text in ((True, '我要真人客服'), (False, '我要真人客服'), (True, '我想找你們主管談')):
+            with self.subTest(online=online, text=text), self.env.cr.savepoint() as savepoint:
+                with self._online(online), patch.object(type(self.Job), '_notify_handoff', notify), \
+                        patch(POST, return_value=_ok('我請同事協助您。\n[[handoff]]')):
+                    self._guest_post(text)
+                    self._jobs()._run_job(commit=False)
+                told = self._odoobot_chat_messages(self.operator)
+                self.assertEqual(len(told), 1)
+                self.assertIn('already replied', told.body)
+                savepoint.rollback()
+                self.env.invalidate_all()
+
+    def test_operator_replied_text_is_translated(self):
+        self.env['res.lang']._activate_lang('zh_TW')
+        self.env['ir.module.module'].search([('name', '=', 'im_livechat_ai')])._update_translations('zh_TW')
+        self.operator_user.lang = 'zh_TW'
+        with self._online():
+            self._guest_post('我要真人客服')
+            self._post('您好，我是真人客服', self.operator)
+            self._jobs()._run_job(commit=False)
+        self.assertIn('已經有客服回覆', self._odoobot_chat_messages(self.operator).body)
 
     def test_repeated_requests_are_announced_again_after_the_wait(self):
         with self._online(False):

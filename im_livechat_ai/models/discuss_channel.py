@@ -118,6 +118,14 @@ RESUME_SYSTEM_NOTE = (
     '對話中「已幫您通知客服」「已通知客服人員」這類訊息是系統自動送出的等候通知，不是回答；'
     '請一併回答訪客在等候期間提出、還沒有被回答的所有問題。'
 )
+# Given to the backend after a visitor asked for a human while no operator was online (18.0.2.4.4): the notice
+# they got asks for contact details, and a backend that only reads that text answers a phone number with "I cannot
+# write that down". The facts: the operators were notified and are members of the conversation.
+OFFLINE_HANDOFF_SYSTEM_NOTE = (
+    '訪客先前要求真人客服，當時沒有客服在線。系統已經通知客服人員，他們上班後會看到整段對話並跟訪客聯絡。'
+    '訪客在這個對話裡寫下姓名、電話或 Email，就是已經留給客服了：請向訪客確認已收到，並說明客服上班後會聯絡，'
+    '不要說沒辦法登記或沒辦法安排聯絡，也不要只請訪客自己來電；不要承諾確切的聯絡時間。其他問題照常回答。'
+)
 
 # Owner decision 40: the backend decides when the visitor goes to a human.
 # LiteLLM backends end their reply with this marker; n8n answers
@@ -532,21 +540,21 @@ class DiscussChannel(models.Model):
     # The Bot API thread of the conversation (contract 3.15; woowtechbot / MausBot connections). Written by this
     # module only (sudo): whoever could set a thread id here would continue another conversation's thread.
     ai_bot_thread = fields.Char(
-        string='Bot API Thread', readonly=True, copy=False, groups='base.group_system',
+        string='Live Chat AI Bot API Thread', readonly=True, copy=False, groups='base.group_system',
         help='The thread in which the bot of a woowtechbot / MausBot connection keeps this conversation.',
     )
     ai_bot_thread_key = fields.Char(
-        string='Bot API Thread Belongs To', readonly=True, copy=False, groups='base.group_system',
+        string='Live Chat AI Bot API Thread Belongs To', readonly=True, copy=False, groups='base.group_system',
         help='The AI connection and bot address the thread belongs to: with another connection or address the '
              'next message starts a new thread.',
     )
     ai_bot_thread_message_id = fields.Integer(
-        string='Bot API Thread: Answered Up To', readonly=True, copy=False, groups='base.group_system',
+        string='Live Chat AI Bot API Thread: Answered Up To', readonly=True, copy=False, groups='base.group_system',
         help='Every message of this conversation up to this id was given to the bot in a turn whose answer was '
              'posted. Newer messages are sent to the bot as earlier messages.',
     )
     ai_bot_thread_reply_ids = fields.Char(
-        string='Bot API Thread: Answers Posted', readonly=True, copy=False, groups='base.group_system',
+        string='Live Chat AI Bot API Thread: Answers Posted', readonly=True, copy=False, groups='base.group_system',
         help='Ids of the messages the answers of the bot were posted as (newer than the id above), separated by '
              'commas: they are never sent back to the bot.',
     )
@@ -737,6 +745,12 @@ class DiscussChannel(models.Model):
         """True during a handoff wait that no operator answered yet."""
         self.ensure_one()
         return self._ai_is_paused() and self.sudo().ai_pause_reason == PAUSE_HANDOFF
+
+    def _ai_operator_took_over(self):
+        """True while the AI is paused because an operator replied."""
+        self.ensure_one()
+        self.invalidate_recordset(['ai_pause_reason'])
+        return self._ai_is_paused() and self.sudo().ai_pause_reason == PAUSE_OPERATOR
 
     # --- Who wrote a message (P1-1) ---
 
@@ -1036,8 +1050,8 @@ class DiscussChannel(models.Model):
         visitors see), so the model treats it as a colleague's words and
         never as its own. Odoo adds no persona: only the AI assistant's
         optional system prompt and conversation events (facts): operator
-        replies in the history, and the end of a handoff wait that no
-        operator answered.
+        replies in the history, a request for a human while nobody was
+        online, and the end of a handoff wait that no operator answered.
 
         Args:
             livechat_channel (im_livechat.channel): The livechat channel config
@@ -1053,7 +1067,8 @@ class DiscussChannel(models.Model):
             dict: history (list of {role, text, message_id, kind,
                 attachments}, oldest first; kind: visitor / operator / bot;
                 attachments: ir.attachment (sudo), empty unless visitor),
-                system_prompt (str), events (list of {time, kind, text})
+                system_prompt (str), events (list of {time, kind, text};
+                offline_handoff also has message_id, the notice)
         """
         if recent_messages is None:
             recent_messages = self._ai_context_messages(livechat_channel)
@@ -1087,6 +1102,11 @@ class DiscussChannel(models.Model):
         events = []
         if first_operator_date:
             events.append({'time': first_operator_date, 'kind': 'operator', 'text': OPERATOR_SYSTEM_NOTE})
+        notice = self._ai_offline_handoff_notice(recent_messages)
+        if notice and not any(entry['kind'] == AUTHOR_OPERATOR and entry['message_id'] > notice.id
+                              for entry in history):
+            events.append({'time': notice.date, 'kind': 'offline_handoff', 'text': OFFLINE_HANDOFF_SYSTEM_NOTE,
+                           'message_id': notice.id})
         if resume:
             events.append({'time': fields.Datetime.now(), 'kind': 'resume', 'text': RESUME_SYSTEM_NOTE})
         return {
@@ -1094,6 +1114,18 @@ class DiscussChannel(models.Model):
             'system_prompt': (livechat_channel._ai_assistant().system_prompt or '').strip(),
             'events': events,
         }
+
+    def _ai_offline_handoff_notice(self, messages):
+        """The newest of ``messages`` posted for a request for a human while no operator was online, when the
+        operators were notified of it (empty otherwise). Only such a handoff is 'done' with ``alert_sent``: a
+        handoff with an operator online does not set it, a failure alert belongs to a failed job."""
+        self.ensure_one()
+        # sudo: im_livechat.ai.job - the conversation's own jobs, read as the runtime reads them
+        jobs = self.env['im_livechat.ai.job'].sudo().search([
+            ('discuss_channel_id', '=', self.id), ('state', '=', 'done'), ('handoff_source', '!=', False),
+            ('alert_sent', '=', True), ('reply_message_id', 'in', messages.ids),
+        ])
+        return messages.browse(max(jobs.reply_message_id.ids, default=None))
 
     # --- The Bot API thread of the conversation (contract 3.15) ---
 

@@ -1898,6 +1898,14 @@ msgstr "逾時必須介於 10 到 300 秒之間。"
 #. odoo-python
 #: code:addons/im_livechat_ai/models/livechat_ai_job.py:0
 msgid ""
+"The visitor in conversation \"%(session)s\" asked for a human. An operator "
+"has already replied there, so the AI stays silent for now."
+msgstr "訪客在對話「%(session)s」要求真人客服。已經有客服回覆，AI 暫時不會回答。"
+
+#. module: im_livechat_ai
+#. odoo-python
+#: code:addons/im_livechat_ai/models/livechat_ai_job.py:0
+msgid ""
 "The visitor in conversation \"%(session)s\" asked for a human. The AI waits "
 "%(minutes)s minutes; if nobody replies, the AI answers the visitor again. "
 "Please take over soon."
@@ -2285,13 +2293,13 @@ msgstr "呼叫太頻繁或額度已用完"
 
 #. module: im_livechat_ai
 #: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread
-msgid "Bot API Thread"
-msgstr "Bot API 對話串"
+msgid "Live Chat AI Bot API Thread"
+msgstr "線上客服 AI 的 Bot API 對話串"
 
 #. module: im_livechat_ai
 #: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_key
-msgid "Bot API Thread Belongs To"
-msgstr "Bot API 對話串所屬的連線"
+msgid "Live Chat AI Bot API Thread Belongs To"
+msgstr "線上客服 AI 的 Bot API 對話串所屬的連線"
 
 #. module: im_livechat_ai
 #. odoo-python
@@ -2471,13 +2479,13 @@ msgstr "woowtechbot／MausBot 連線的機器人用來保存這個對話的對�
 
 #. module: im_livechat_ai
 #: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_message_id
-msgid "Bot API Thread: Answered Up To"
-msgstr "Bot API 對話串：已回答到的訊息"
+msgid "Live Chat AI Bot API Thread: Answered Up To"
+msgstr "線上客服 AI 的 Bot API 對話串：已回答到的訊息"
 
 #. module: im_livechat_ai
 #: model:ir.model.fields,field_description:im_livechat_ai.field_discuss_channel__ai_bot_thread_reply_ids
-msgid "Bot API Thread: Answers Posted"
-msgstr "Bot API 對話串：已貼出的回答"
+msgid "Live Chat AI Bot API Thread: Answers Posted"
+msgstr "線上客服 AI 的 Bot API 對話串：已貼出的回答"
 
 #. module: im_livechat_ai
 #: model:ir.model.fields,help:im_livechat_ai.field_discuss_channel__ai_bot_thread_message_id
